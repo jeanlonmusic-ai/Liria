@@ -5,7 +5,6 @@ import re
 import queue
 import threading
 
-
 class MotorVozLiria:
     def __init__(self):
         self.tts = None
@@ -22,7 +21,6 @@ class MotorVozLiria:
         self._cb_estado = None
         self._cb_usuario = None
         self._cb_nivel = None
-        self._recognizer = None
         self._inicializar_sherpa()
         self._iniciar_hilos_audio()
 
@@ -84,6 +82,7 @@ class MotorVozLiria:
 
     def cambiar_siguiente_voz(self):
         self.diagnostico = "Voz Neuronal Claude HD (es_MX)"
+
     def _iniciar_hilos_audio(self):
         threading.Thread(target=self._hilo_sintesis, daemon=True).start()
         threading.Thread(target=self._hilo_reproduccion, daemon=True).start()
@@ -173,6 +172,5 @@ class MotorVozLiria:
     def cerrar_oido(self):
         if self._cb_estado:
             self._cb_estado("reposo")
-
 
 liria_voz = MotorVozLiria()
