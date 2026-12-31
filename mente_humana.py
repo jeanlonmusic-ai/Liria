@@ -16,7 +16,7 @@ class MenteHumana:
         self.acciones = AccionesTelefono()
 
     def _saludo_trato(self):
-        return "Jean" if self.modo_creador else "amigo"
+        return self.nombre_usuario if self.modo_creador else "amigo"
 
     def _normalizar(self, texto):
         t = texto.lower().strip()
@@ -41,13 +41,11 @@ class MenteHumana:
         texto = entrada_raw.strip()
         norm = self._normalizar(texto)
 
-        # 1. Resolver flujos pendientes (memoria multi-turno)
         if self.cerebro.estado_pendiente:
             resp_estado = self._manejar_estado_pendiente(texto, norm)
             if resp_estado is not None:
                 return resp_estado
 
-        # 2. Comandos directos de sistema y ciencia ficción
         return self._enrutar_intencion(texto, norm)
 
     def _manejar_estado_pendiente(self, texto, norm):
@@ -105,7 +103,6 @@ class MenteHumana:
     def _enrutar_intencion(self, texto, norm):
         trato = self._saludo_trato()
 
-        # Identidad y Copyright
         if any(p in norm for p in ["quien eres", "quién eres", "tu creador", "copyright", "quien te creo"]):
             return (
                 "Soy Liria, tu inteligencia artificial autónoma. "
@@ -113,7 +110,6 @@ class MenteHumana:
                 "Copyright 2026 Jean — Liria AI."
             )
 
-        # Telemetría del sistema (batería, temperatura, estado)
         if any(p in norm for p in ["batería", "energia", "energía", "temperatura", "diagnostico", "diagnóstico", "estado del sistema"]):
             tel = self.acciones.obtener_telemetria()
             estado_carga = "conectado a corriente" if tel["cargando"] else "funcionando con batería"
@@ -123,7 +119,6 @@ class MenteHumana:
                 f"núcleo a {tel['temperatura']} grados.{alerta}"
             )
 
-        # Control exacto de volumen (0% a 100%)
         if "volumen" in norm:
             nums = re.findall(r"\d{1,3}", norm)
             if nums:
@@ -136,7 +131,6 @@ class MenteHumana:
                 _, msg = self.acciones.ajustar_volumen_porcentaje(20)
                 return msg
 
-        # Guardar número / contacto
         if any(p in norm for p in ["guarda", "anota", "registra", "agrega"]) and any(p in norm for p in ["numero", "contacto", "telefono", "04"]):
             nums = re.findall(r"\+?\d[\d\s\-]{6,14}", texto)
             if nums:
@@ -145,12 +139,10 @@ class MenteHumana:
                 return f"Detecté el número {tel}, {trato}. ¿Con qué nombre lo guardo?"
             return f"Claro, {trato}. Dime el número de teléfono que quieres registrar."
 
-        # Redactar o enviar mensaje
         if any(p in norm for p in ["redacta", "escribe", "manda", "envia", "envía"]) and any(p in norm for p in ["mensaje", "whatsapp", "texto"]):
             self.cerebro.fijar_estado("esperando_destino_mensaje", {})
             return f"Con gusto, {trato}. ¿A quién va dirigido el mensaje? Dime el nombre o el número."
 
-        # Llamar a contacto o número
         if norm.startswith(("llama ", "llamar ", "haz una llamada")):
             objetivo = re.sub(r"^(llama a|llamar a|llama|llamar|haz una llamada a)\s*", "", norm).strip()
             contacto = self.cerebro.buscar_contacto(objetivo)
@@ -163,22 +155,21 @@ class MenteHumana:
                 return msg
             return f"No encontré a '{objetivo}' en tu agenda, {trato}."
 
-        # Tasa BCV
         if any(p in norm for p in ["bcv", "dolar", "tasa", "precio del dolar"]):
             return self._consultar_bcv()
 
-        # Abrir aplicaciones
         if norm.startswith(("abre ", "abrir ", "inicia ")):
             app_nombre = re.sub(r"^(abre|abrir|inicia)\s*", "", norm).strip()
             _, msg = self.acciones.abrir_app(app_nombre)
             return msg
 
-        # Hora y fecha
         if any(p in norm for p in ["que hora es", "qué hora es", "la hora"]):
             ahora = datetime.now().strftime("%I:%M %p")
             return f"Son las {ahora}, {trato}."
 
         return self._conversacion_natural(texto, trato)
+
+
     def _consultar_bcv(self):
         trato = self._saludo_trato()
         try:
@@ -213,3 +204,12 @@ class MenteHumana:
             return f"Buena pregunta, {trato}. Déjame analizarlo contigo: ¿qué enfoque prefieres que tomemos?"
 
         return f"Recibido, {trato}. Lo tengo registrado en mi memoria activa. ¿Qué siguiente paso quieres que ejecutemos?"
+
+    def responder(self, texto, es_creador=True, nombre_creador="Jean"):
+        self.modo_creador = es_creador
+        self.nombre_usuario = nombre_creador if es_creador else "Usuario"
+        return self.procesar(texto)
+
+
+mente_liria = MenteHumana()
+
