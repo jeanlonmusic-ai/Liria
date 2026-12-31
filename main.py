@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# © 2026 Jean — Liria AI (jeanlonmusic-ai)
 import os
 import math
 import time
@@ -79,7 +80,7 @@ class LiriaHumanaApp(App):
         self.es_creador = True
         self.nombre_creador = "Jean"
 
-        raiz = BoxLayout(orientation="vertical", padding=[dp(18), dp(24), dp(18), dp(18)], spacing=dp(12))
+        raiz = BoxLayout(orientation="vertical", padding=[dp(18), dp(24), dp(18), dp(14)], spacing=dp(10))
 
         barra_sup = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
         self.btn_modo = Button(
@@ -156,6 +157,15 @@ class LiriaHumanaApp(App):
         fila_texto.add_widget(self.inp_texto)
         fila_texto.add_widget(btn_hablar)
         raiz.add_widget(fila_texto)
+
+        lbl_copy = Label(
+            text="© 2026 Jean — Liria AI",
+            font_size=dp(11),
+            color=(0.45, 0.52, 0.65, 1),
+            size_hint_y=None,
+            height=dp(18)
+        )
+        raiz.add_widget(lbl_copy)
 
         return raiz
     def on_start(self):
@@ -297,13 +307,18 @@ class LiriaHumanaApp(App):
         box.add_widget(btn_manos)
         box.add_widget(btn_probar)
 
-        Popup(title="Configurar a Liria", content=box, size_hint=(0.90, 0.78)).open()
+        Popup(title="Configurar a Liria — © 2026 Jean", content=box, size_hint=(0.90, 0.78)).open()
 
     def _controlar_servicio_segundo_plano(self, activar):
         try:
             from kivy.utils import platform
             if platform != 'android':
                 return
+            from android.permissions import request_permissions
+            try:
+                request_permissions(["android.permission.POST_NOTIFICATIONS", "android.permission.RECORD_AUDIO"])
+            except Exception:
+                pass
             from jnius import autoclass
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
             servicio = autoclass('org.liria.humana.liriaviva.ServiceHeyliria')
@@ -311,7 +326,7 @@ class LiriaHumanaApp(App):
             if actividad is None:
                 return
             if activar:
-                servicio.start(actividad, "Liria", "Di 'Hey Liria' para hablar conmigo", "")
+                servicio.start(actividad, "", "Liria Activa", "Di 'Hey Liria' para hablar conmigo")
             else:
                 servicio.stop(actividad)
         except Exception as e:
