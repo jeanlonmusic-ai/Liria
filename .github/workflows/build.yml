@@ -33,13 +33,13 @@ jobs:
         run: |
           mkdir -p libs_java libs_arm64 voz_offline tmp_sherpa
           GH="https://github."
-          GH="${GH}com"
-          curl -fSL "${GH}/k2-fsa/sherpa-onnx/releases/download/v1.10.30/sherpa-onnx-1.10.30.aar" -o tmp_sherpa/sherpa.aar
-          unzip -q tmp_sherpa/sherpa.aar -d tmp_sherpa/aar_out
-          cp tmp_sherpa/aar_out/classes.jar libs_java/sherpa-onnx.jar
-          cp tmp_sherpa/aar_out/jni/arm64-v8a/*.so libs_arm64/
+          GH="${GH}com/k2-fsa/sherpa-onnx/releases/download"
+          curl -fSL "${GH}/v2.0.4/sherpa-onnx-v2.0.4-android.tar.bz2" -o tmp_sherpa/android.tar.bz2
+          tar -xjf tmp_sherpa/android.tar.bz2 -C tmp_sherpa/
+          find tmp_sherpa -name "*.jar" -exec cp {} libs_java/sherpa-onnx.jar \;
+          find tmp_sherpa -path "*arm64-v8a*" -name "*.so" -exec cp {} libs_arm64/ \;
 
-          curl -fSL "${GH}/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_MX-claude-high.tar.bz2" -o tmp_sherpa/voz.tar.bz2
+          curl -fSL "${GH}/tts-models/vits-piper-es_MX-claude-high.tar.bz2" -o tmp_sherpa/voz.tar.bz2
           tar -xjf tmp_sherpa/voz.tar.bz2 -C tmp_sherpa/
           cp tmp_sherpa/vits-piper-es_MX-claude-high/es_MX-claude-high.onnx voz_offline/model.onnx
           cp tmp_sherpa/vits-piper-es_MX-claude-high/tokens.txt voz_offline/tokens.txt
