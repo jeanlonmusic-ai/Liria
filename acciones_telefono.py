@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# © 2026 Jean — Liria AI (jeanlonmusic-ai)
 import os
 import re
 import json
@@ -82,20 +83,19 @@ def controlar_volumen_sistema(low):
 def obtener_tasa_bcv():
     urls = [
         "https://dolarapi.com",
-        "https://pydolarve.org"
+        "https://dolarapi.com"
     ]
     for url in urls:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req, timeout=6) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-                if isinstance(data, dict):
-                    if "promedio" in data and data["promedio"]:
-                        return float(data["promedio"])
-                    if "monitors" in data and isinstance(data["monitors"], dict):
-                        usd = data["monitors"].get("usd", {})
-                        if "price" in usd:
-                            return float(usd["price"])
+                if isinstance(data, dict) and data.get("promedio"):
+                    return float(data["promedio"])
+                if isinstance(data, list):
+                    for item in data:
+                        if item.get("fuente") == "oficial" and item.get("promedio"):
+                            return float(item["promedio"])
         except Exception:
             continue
     return 0.0
