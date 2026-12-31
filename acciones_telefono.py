@@ -2,6 +2,7 @@
 # © 2026 Jean — Liria AI (jeanlonmusic-ai)
 import os
 import re
+import ssl
 import json
 import urllib.request
 import urllib.parse
@@ -98,7 +99,6 @@ def realizar_llamada(numero_o_nombre, agenda=None):
             return f"Abriendo el marcador para llamar a {nombre_mostrado}."
         except Exception:
             return f"No pude iniciar la llamada a {nombre_mostrado}, revisa el permiso de teléfono."
-
 def enviar_mensaje_whatsapp_o_sms(destino_raw, mensaje, via_sms=False, agenda=None):
     agenda = agenda or {}
     destino = str(destino_raw or "").strip()
@@ -190,16 +190,21 @@ def controlar_volumen_sistema(low):
     except Exception:
         pass
     return None
-
 def obtener_tasa_bcv():
     urls = [
         "https://dolarapi.com",
         "https://dolarapi.com"
     ]
+    try:
+        import certifi
+        ctx_ssl = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx_ssl = ssl._create_unverified_context()
+
     for url in urls:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=6) as resp:
+            with urllib.request.urlopen(req, timeout=8, context=ctx_ssl) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 if isinstance(data, dict) and data.get("promedio"):
                     return float(data["promedio"])
@@ -327,4 +332,3 @@ def ejecutar_accion_telefono(texto, agenda=None):
             return f"Ya te abrí la búsqueda sobre {consulta} en Google."
 
     return None
-
