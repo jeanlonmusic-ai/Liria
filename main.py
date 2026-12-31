@@ -17,6 +17,7 @@ from kivy.uix.slider import Slider
 from kivy.uix.popup import Popup
 
 from voz_humana import liria_voz
+from mente_humana import mente_liria
 
 Window.clearcolor = (0.03, 0.04, 0.08, 1)
 
@@ -211,15 +212,11 @@ class LiriaHumanaApp(App):
                 self.alternar_modo_persona()
             return
 
-        if self.es_creador:
-            if "hola" in low or "cómo estás" in low or "como estas" in low:
-                resp = f"Aquí estoy {self.nombre_creador}, escuchándote clarito. Cuéntame qué necesitas."
-            else:
-                resp = f"Te escuché perfecto, {self.nombre_creador}: dijiste {texto}. Ya tengo mi voz y mis oídos funcionando contigo."
-        else:
-            resp = f"Con mucho gusto te atiendo. Entendí que necesitas ayuda con: {texto}. ¿Qué detalle quieres revisar?"
+        threading.Thread(target=self._pensar_y_responder_hilo, args=(texto,), daemon=True).start()
 
-        self._responder_y_hablar(resp)
+    def _pensar_y_responder_hilo(self, texto):
+        resp = mente_liria.responder(texto, es_creador=self.es_creador, nombre_creador=self.nombre_creador)
+        Clock.schedule_once(lambda dt: self._responder_y_hablar(resp), 0)
 
     def _responder_y_hablar(self, respuesta):
         self.lbl_voz_liria.text = respuesta
