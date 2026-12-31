@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
+# © 2026 Jean — Liria AI (jeanlonmusic-ai)
 import os
-import re
 import time
 import threading
 
 from jnius import autoclass, PythonJavaClass, java_method, cast
-from android.runnable import run_on_ui_thread
 
 PythonService = autoclass('org.kivy.android.PythonService')
 Context = autoclass('android.content.Context')
@@ -17,6 +16,8 @@ SpeechRecognizer = autoclass('android.speech.SpeechRecognizer')
 RecognizerIntent = autoclass('android.speech.RecognizerIntent')
 Locale = autoclass('java.util.Locale')
 AudioManager = autoclass('android.media.AudioManager')
+Looper = autoclass('android.os.Looper')
+Handler = autoclass('android.os.Handler')
 
 from mente_humana import mente_liria
 
@@ -25,6 +26,30 @@ PALABRAS_ACTIVACION = (
     "hey libia", "oye libia", "hey lidia", "oye lidia",
     "hey siria", "oye siria", "liria"
 )
+
+def _log_srv(msg):
+    try:
+        from android.storage import app_storage_path
+        ruta = os.path.join(app_storage_path(), "log_servicio.txt")
+        with open(ruta, "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
+    except Exception:
+        pass
+
+class RunnablePy(PythonJavaClass):
+    __javainterfaces__ = ['java/lang/Runnable']
+    __javacontext__ = 'app'
+
+    def __init__(self, func):
+        super().__init__()
+        self.func = func
+
+    @java_method('()V')
+    def run(self):
+        try:
+            self.func()
+        except Exception as e:
+            _log_srv(f"Error Runnable: {e}")
 
 class ServiceTTSListener(PythonJavaClass):
     __javainterfaces__ = ['android/speech/tts/TextToSpeech$OnInitListener']
@@ -79,33 +104,41 @@ class ServiceOidoListener(PythonJavaClass):
     def onPartialResults(self, partialResults): pass
     @java_method('(ILandroid/os/Bundle;)V')
     def onEvent(self, eventType, params): pass
-
 class CentinelaHeyLiria:
     def __init__(self):
         self.servicio = PythonService.mService
+        self.handler = Handler(Looper.getMainLooper())
+        self._tareas_vivas = []
         self.tts = None
         self.tts_listo = False
         self.hablando = False
         self.recognizer = None
         self.activo = True
 
+    def _en_hilo_principal(self, fn):
+        r = RunnablePy(fn)
+        self._tareas_vivas.append(r)
+        if len(self._tareas_vivas) > 30:
+            self._tareas_vivas = self._tareas_vivas[-15:]
+        self.handler.post(r)
+
     def iniciar(self):
+        _log_srv("Iniciando CentinelaHeyLiria...")
         if self.servicio:
             try:
                 self.servicio.setAutoRestartService(True)
-            except Exception:
-                pass
-        self._iniciar_tts_ui()
-        threading.Timer(1.5, self._abrir_oido_ui).start()
+            except Exception as e:
+                _log_srv(f"AutoRestart aviso: {e}")
+        self._en_hilo_principal(self._iniciar_tts)
+        threading.Timer(1.2, lambda: self._en_hilo_principal(self._abrir_oido)).start()
 
-    @run_on_ui_thread
-    def _iniciar_tts_ui(self):
+    def _iniciar_tts(self):
         try:
             ctx = cast('android.content.Context', self.servicio)
             self._tts_listener = ServiceTTSListener(self._on_tts_ok)
             self.tts = TextToSpeech(ctx, self._tts_listener)
-        except Exception:
-            pass
+        except Exception as e:
+            _log_srv(f"Error TTS init: {e}")
 
     def _on_tts_ok(self, status):
         if status == 0 and self.tts is not None:
@@ -116,32 +149,34 @@ class CentinelaHeyLiria:
                 self.tts.setPitch(1.03)
                 self.tts.setSpeechRate(0.98)
                 self.tts_listo = True
-            except Exception:
-                pass
+                _log_srv("TTS listo en servicio.")
+            except Exception as e:
+                _log_srv(f"Error TTS config: {e}")
 
-    @run_on_ui_thread
-    def _hablar_ui(self, texto):
-        if not self.tts_listo or self.tts is None:
-            threading.Timer(0.6, self._abrir_oido_ui).start()
-            return
-        try:
-            self.hablando = True
-            mapa = HashMap()
-            mapa.put(TextToSpeechEngine.KEY_PARAM_STREAM, str(AudioManager.STREAM_MUSIC))
-            self.tts.speak(texto, TextToSpeech.QUEUE_FLUSH, mapa)
-            dur = max(1.8, min(14.0, len(texto.split()) * 0.44))
-            threading.Timer(dur, self._fin_habla).start()
-        except Exception:
-            self.hablando = False
-            threading.Timer(0.6, self._abrir_oido_ui).start()
+    def _hablar(self, texto):
+        def _run():
+            if not self.tts_listo or self.tts is None:
+                threading.Timer(0.6, lambda: self._en_hilo_principal(self._abrir_oido)).start()
+                return
+            try:
+                self.hablando = True
+                mapa = HashMap()
+                mapa.put(TextToSpeechEngine.KEY_PARAM_STREAM, str(AudioManager.STREAM_MUSIC))
+                self.tts.speak(texto, TextToSpeech.QUEUE_FLUSH, mapa)
+                dur = max(1.8, min(14.0, len(texto.split()) * 0.44))
+                threading.Timer(dur, self._fin_habla).start()
+            except Exception as e:
+                _log_srv(f"Error speak: {e}")
+                self.hablando = False
+                threading.Timer(0.6, lambda: self._en_hilo_principal(self._abrir_oido)).start()
+        self._en_hilo_principal(_run)
 
     def _fin_habla(self):
         self.hablando = False
         if self.activo:
-            threading.Timer(0.6, self._abrir_oido_ui).start()
+            threading.Timer(0.6, lambda: self._en_hilo_principal(self._abrir_oido)).start()
 
-    @run_on_ui_thread
-    def _abrir_oido_ui(self):
+    def _abrir_oido(self):
         if not self.activo or self.hablando or self.servicio is None:
             return
         try:
@@ -160,8 +195,9 @@ class CentinelaHeyLiria:
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-VE")
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, False)
             self.recognizer.startListening(intent)
-        except Exception:
-            threading.Timer(1.2, self._abrir_oido_ui).start()
+        except Exception as e:
+            _log_srv(f"Error startListening: {e}")
+            threading.Timer(1.5, lambda: self._en_hilo_principal(self._abrir_oido)).start()
 
     def _extraer_orden_hey_liria(self, frase):
         low = frase.lower().strip()
@@ -173,23 +209,24 @@ class CentinelaHeyLiria:
         return False, ""
 
     def _on_frase(self, texto):
+        _log_srv(f"Escuchado: {texto}")
         activado, orden = self._extraer_orden_hey_liria(texto)
         if not activado:
-            threading.Timer(0.4, self._abrir_oido_ui).start()
+            threading.Timer(0.4, lambda: self._en_hilo_principal(self._abrir_oido)).start()
             return
 
         if not orden:
-            self._hablar_ui("Dime Jean, aquí estoy escuchándote.")
+            self._hablar("Dime Jean, aquí estoy escuchándote.")
             return
 
         if any(p in orden.lower() for p in ("abre tu ventana", "muéstrate", "muestrate", "ven")):
             self._traer_app_al_frente()
-            self._hablar_ui("Aquí estoy contigo en pantalla, Jean.")
+            self._hablar("Aquí estoy contigo en pantalla, Jean.")
             return
 
         def _procesar():
             resp = mente_liria.responder(orden, es_creador=True, nombre_creador="Jean")
-            self._hablar_ui(resp)
+            self._hablar(resp)
 
         threading.Thread(target=_procesar, daemon=True).start()
 
@@ -200,12 +237,15 @@ class CentinelaHeyLiria:
             if intent:
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 self.servicio.startActivity(intent)
-        except Exception:
-            pass
+        except Exception as e:
+            _log_srv(f"Error traer al frente: {e}")
 
     def _on_error(self, codigo):
+        if codigo not in (6, 7):
+            _log_srv(f"SpeechRecognizer error code: {codigo}")
         if self.activo and not self.hablando:
-            threading.Timer(0.7, self._abrir_oido_ui).start()
+            espera = 1.5 if codigo == 8 else 0.7
+            threading.Timer(espera, lambda: self._en_hilo_principal(self._abrir_oido)).start()
 
 if __name__ == '__main__':
     centinela = CentinelaHeyLiria()
