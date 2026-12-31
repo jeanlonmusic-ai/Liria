@@ -16,7 +16,7 @@ services = heyliria:servicio_hey_liria.py:foreground
 orientation = portrait
 fullscreen = 0
 
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,MODIFY_AUDIO_SETTINGS,VIBRATE,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,POST_NOTIFICATIONS
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,MODIFY_AUDIO_SETTINGS,VIBRATE,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,POST_NOTIFICATIONS,CALL_PHONE,SEND_SMS,com.android.alarm.permission.SET_ALARM
 
 android.api = 34
 android.minapi = 24
@@ -33,3 +33,4 @@ p4a.branch = release-2024.01.21
 
 log_level = 2
 warn_on_root = 1
+
