@@ -72,7 +72,6 @@ class AuraLiria(FloatLayout):
         self.halo_int.size = (r_int * 2, r_int * 2)
         self.halo_ext.pos = (cx - r_ext, cy - r_ext)
         self.halo_ext.size = (r_ext * 2, r_ext * 2)
-
 class LiriaHumanaApp(App):
     def build(self):
         self.title = "Liria"
@@ -166,7 +165,6 @@ class LiriaHumanaApp(App):
             cb_nivel_voz=lambda rms: setattr(self.aura, "nivel_voz", max(0.0, rms))
         )
         Clock.schedule_once(lambda dt: self._responder_y_hablar("Hola Jean, ya estoy aquí contigo. Dime, ¿qué hacemos hoy?"), 1.0)
-
     def _actualizar_estado_ui(self, estado):
         self.aura.estado = estado
         textos = {
@@ -228,19 +226,27 @@ class LiriaHumanaApp(App):
         liria_voz.decir(respuesta, interrumpir=True)
 
     def abrir_ajustes_voz(self, *args):
-        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
-        lbl_t = Label(text=f"Tono de voz: {liria_voz.tono:.2f}", size_hint_y=None, height=dp(24))
-        sld_t = Slider(min=0.75, max=1.35, value=liria_voz.tono, size_hint_y=None, height=dp(36))
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(8))
+        lbl_diag = Label(
+            text=f"Estado: {liria_voz.diagnostico}",
+            font_size=dp(12),
+            color=(0.4, 0.9, 1.0, 1),
+            size_hint_y=None,
+            height=dp(26)
+        )
+
+        lbl_t = Label(text=f"Tono de voz: {liria_voz.tono:.2f}", size_hint_y=None, height=dp(22))
+        sld_t = Slider(min=0.75, max=1.35, value=liria_voz.tono, size_hint_y=None, height=dp(32))
         sld_t.bind(value=lambda i, v: (setattr(lbl_t, "text", f"Tono de voz: {v:.2f}"), liria_voz.configurar_voz(tono=v)))
 
-        lbl_v = Label(text=f"Velocidad: {liria_voz.velocidad:.2f}", size_hint_y=None, height=dp(24))
-        sld_v = Slider(min=0.75, max=1.35, value=liria_voz.velocidad, size_hint_y=None, height=dp(36))
+        lbl_v = Label(text=f"Velocidad: {liria_voz.velocidad:.2f}", size_hint_y=None, height=dp(22))
+        sld_v = Slider(min=0.75, max=1.35, value=liria_voz.velocidad, size_hint_y=None, height=dp(32))
         sld_v.bind(value=lambda i, v: (setattr(lbl_v, "text", f"Velocidad: {v:.2f}"), liria_voz.configurar_voz(velocidad=v)))
 
         btn_manos = Button(
             text="Micrófono Continuo: ON" if liria_voz.modo_manos_libres else "Micrófono Continuo: OFF",
             size_hint_y=None,
-            height=dp(42),
+            height=dp(40),
             background_normal="",
             background_color=(0.0, 0.75, 0.55, 1)
         )
@@ -257,13 +263,19 @@ class LiriaHumanaApp(App):
         btn_probar = Button(
             text="Probar Voz Ahora",
             size_hint_y=None,
-            height=dp(42),
+            height=dp(40),
             background_normal="",
             background_color=(0.0, 0.80, 0.95, 1),
             color=(0, 0, 0, 1)
         )
-        btn_probar.bind(on_release=lambda x: liria_voz.decir("Así suena mi voz con esta configuración, Jean."))
 
+        def _probar_y_ver(inst):
+            liria_voz.decir("Así suena mi voz con esta configuración, Jean.")
+            Clock.schedule_once(lambda dt: setattr(lbl_diag, "text", f"Estado: {liria_voz.diagnostico}"), 0.4)
+
+        btn_probar.bind(on_release=_probar_y_ver)
+
+        box.add_widget(lbl_diag)
         box.add_widget(lbl_t)
         box.add_widget(sld_t)
         box.add_widget(lbl_v)
@@ -271,7 +283,7 @@ class LiriaHumanaApp(App):
         box.add_widget(btn_manos)
         box.add_widget(btn_probar)
 
-        Popup(title="Configurar a Liria", content=box, size_hint=(0.88, 0.62)).open()
+        Popup(title="Configurar a Liria", content=box, size_hint=(0.90, 0.72)).open()
 
 if __name__ == "__main__":
     LiriaHumanaApp().run()
