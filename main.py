@@ -159,6 +159,7 @@ class LiriaHumanaApp(App):
 
         return raiz
     def on_start(self):
+        self._controlar_servicio_segundo_plano(False)
         liria_voz.iniciar(
             cb_estado=lambda est: Clock.schedule_once(lambda dt: self._actualizar_estado_ui(est), 0),
             cb_usuario_hablo=lambda txt: Clock.schedule_once(lambda dt: self._procesar_entrada_humana(txt), 0),
@@ -297,6 +298,34 @@ class LiriaHumanaApp(App):
         box.add_widget(btn_probar)
 
         Popup(title="Configurar a Liria", content=box, size_hint=(0.90, 0.78)).open()
+
+    def _controlar_servicio_segundo_plano(self, activar):
+        try:
+            from kivy.utils import platform
+            if platform != 'android':
+                return
+            from jnius import autoclass
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            servicio = autoclass('org.liria.humana.liriaviva.ServiceHeyliria')
+            actividad = PythonActivity.mActivity
+            if actividad is None:
+                return
+            if activar:
+                servicio.start(actividad, "Liria", "Di 'Hey Liria' para hablar conmigo", "")
+            else:
+                servicio.stop(actividad)
+        except Exception as e:
+            print(f"[SERVICIO_HEY_LIRIA] {e}")
+
+    def on_pause(self):
+        liria_voz.cerrar_oido()
+        self._controlar_servicio_segundo_plano(True)
+        return True
+
+    def on_resume(self):
+        self._controlar_servicio_segundo_plano(False)
+        if liria_voz.modo_manos_libres:
+            Clock.schedule_once(lambda dt: liria_voz.abrir_oido(), 0.6)
 
 if __name__ == "__main__":
     LiriaHumanaApp().run()
