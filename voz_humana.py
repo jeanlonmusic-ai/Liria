@@ -8,6 +8,7 @@ import threading
 class MotorVozLiria:
     def __init__(self):
         self.tts = None
+        self.tts_android = None
         self.audio_track = None
         self.sample_rate = 22050
         self.hablando = False
@@ -17,11 +18,13 @@ class MotorVozLiria:
         self.diagnostico = "Iniciando motor neuronal..."
         self._cancelar = False
         self._cola_oraciones = queue.Queue()
-        self._cola_audio = queue.Queue(maxsize=4)
+        self._cola_audio = queue.Queue(maxsize=6)
         self._cb_estado = None
         self._cb_usuario = None
         self._cb_nivel = None
         self._inicializar_sherpa()
+        if self.tts is None:
+            self._inicializar_tts_android()
         self._iniciar_hilos_audio()
 
     def _buscar_modelo(self):
@@ -63,7 +66,19 @@ class MotorVozLiria:
             self.sample_rate = self.tts.getSampleRate()
             self.diagnostico = "Sherpa-ONNX Neuronal Activo"
         except Exception as e:
-            self.diagnostico = f"Modo respaldo: {e}"
+            self.diagnostico = f"Sherpa fallo: {e}"
+
+    def _inicializar_tts_android(self):
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            Locale = autoclass("java.util.Locale")
+            self.tts_android = TextToSpeech(PythonActivity.mActivity, None)
+            self.tts_android.setLanguage(Locale("es", "MX"))
+            self.diagnostico += " | Respaldo TTS Android listo"
+        except Exception as e:
+            self.diagnostico += f" | Sin TTS: {e}"
 
     def iniciar(self, cb_estado=None, cb_usuario_hablo=None, cb_nivel_voz=None):
         self._cb_estado = cb_estado
@@ -81,7 +96,10 @@ class MotorVozLiria:
             self.modo_manos_libres = bool(manos_libres)
 
     def cambiar_siguiente_voz(self):
-        self.diagnostico = "Voz Neuronal Claude HD (es_MX)"
+        if self.tts is not None:
+            self.diagnostico = "Voz Neuronal Claude HD (es_MX)"
+        else:
+            self.diagnostico = "Voz Respaldo Sistema Android"
 
     def _iniciar_hilos_audio(self):
         threading.Thread(target=self._hilo_sintesis, daemon=True).start()
@@ -93,6 +111,11 @@ class MotorVozLiria:
         if interrumpir:
             self.detener_audio()
         self._cancelar = False
+        if self.audio_track is not None:
+            try:
+                self.audio_track.play()
+            except Exception:
+                pass
         partes = [p.strip() for p in re.split(r"(?<=[.!?;:])\s+", texto.strip()) if p.strip()]
         for oracion in partes:
             self._cola_oraciones.put(oracion)
@@ -111,6 +134,11 @@ class MotorVozLiria:
                 self.audio_track.flush()
             except Exception:
                 pass
+        if self.tts_android is not None:
+            try:
+                self.tts_android.stop()
+            except Exception:
+                pass
         self.hablando = False
 
     def silenciar_todo(self):
@@ -120,15 +148,28 @@ class MotorVozLiria:
     def _hilo_sintesis(self):
         while True:
             oracion = self._cola_oraciones.get()
-            if self._cancelar or self.tts is None:
+            if self._cancelar:
                 continue
-            try:
-                audio_obj = self.tts.generate(oracion, sid=0, speed=self.velocidad)
-                muestras = audio_obj.getSamples()
-                if muestras and not self._cancelar:
-                    self._cola_audio.put(muestras)
-            except Exception:
-                pass
+            if self.tts is not None:
+                try:
+                    audio_obj = self.tts.generate(oracion, sid=0, speed=self.velocidad)
+                    muestras = audio_obj.getSamples()
+                    if muestras and not self._cancelar:
+                        self._cola_audio.put(muestras)
+                except Exception as e:
+                    self.diagnostico = f"Error sintesis: {e}"
+            elif self.tts_android is not None:
+                try:
+                    self.hablando = True
+                    if self._cb_estado:
+                        self._cb_estado("hablando")
+                    self.tts_android.speak(oracion, 1, None, "liria_tts")
+                except Exception as e:
+                    self.diagnostico = f"Error TTS Android: {e}"
+                finally:
+                    self.hablando = False
+                    if self._cb_estado:
+                        self._cb_estado("escuchando" if self.modo_manos_libres else "reposo")
 
     def _hilo_reproduccion(self):
         try:
@@ -144,7 +185,8 @@ class MotorVozLiria:
                 max(min_buf, 4096), AudioTrack.MODE_STREAM
             )
             self.audio_track.play()
-        except Exception:
+        except Exception as e:
+            self.diagnostico = f"Error AudioTrack: {e}"
             self.audio_track = None
 
         while True:
@@ -156,9 +198,10 @@ class MotorVozLiria:
                 self.hablando = True
                 if self._cb_estado:
                     self._cb_estado("hablando")
+                self.audio_track.play()
                 self.audio_track.write(muestras, 0, len(muestras), 0)
-            except Exception:
-                pass
+            except Exception as e:
+                self.diagnostico = f"Error write: {e}"
             finally:
                 if self._cola_audio.empty() and self._cola_oraciones.empty():
                     self.hablando = False
