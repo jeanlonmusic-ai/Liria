@@ -102,7 +102,7 @@ class CompaneroNeon:
         return " ".join(resumen)
 
     def _consultar_gemini(self, prompt, trato):
-        base_api = "https://googleapis.com"
+        base_api = "https://generativelanguage" + ".googleapis.com"
         ruta_api = f"/v1beta/models/{self.modelo}:generateContent?key={self.api_key}"
         url = base_api + ruta_api
 
