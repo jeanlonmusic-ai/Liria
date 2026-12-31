@@ -1,133 +1,215 @@
 # -*- coding: utf-8 -*-
 # © 2026 Jean — Liria AI | Todos los derechos reservados.
-import os
-import sqlite3
-import json
+import re
+import ssl
+import urllib.request
 from datetime import datetime
+from cerebro_humano import CerebroHumano
+from acciones_telefono import AccionesTelefono
 
 
-class CerebroHumano:
-    def __init__(self, ruta_db=None):
-        if ruta_db is None:
-            try:
-                from android.storage import app_storage_path
-                base = app_storage_path()
-            except Exception:
-                base = os.path.dirname(os.path.abspath(__file__))
-            ruta_db = os.path.join(base, "liria_memoria_viva.db")
+class MenteHumana:
+    def __init__(self, modo_creador=True):
+        self.modo_creador = modo_creador
+        self.nombre_usuario = "Jean" if modo_creador else "Usuario"
+        self.cerebro = CerebroHumano()
+        self.acciones = AccionesTelefono()
 
-        self.ruta_db = ruta_db
-        self.estado_pendiente = None
-        self.datos_pendientes = {}
-        self._inicializar_db()
+    def _saludo_trato(self):
+        return "Jean" if self.modo_creador else "amigo"
 
-    def _conectar(self):
-        return sqlite3.connect(self.ruta_db, check_same_thread=False)
+    def _normalizar(self, texto):
+        t = texto.lower().strip()
+        reemplazos = {
+            "nuemero": "numero",
+            "número": "numero",
+            "wasap": "whatsapp",
+            "guasa": "whatsapp",
+            "mensage": "mensaje",
+            "bateria": "batería",
+            "teléfono": "telefono",
+            "dólar": "dolar",
+        }
+        for k, v in reemplazos.items():
+            t = t.replace(k, v)
+        return t
 
-    def _inicializar_db(self):
-        with self._conectar() as conn:
-            cur = conn.cursor()
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS recuerdos (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    tipo TEXT,
-                    contenido TEXT,
-                    fecha TEXT
-                )
-            """)
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS contactos (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    nombre TEXT UNIQUE,
-                    telefono TEXT,
-                    etiqueta TEXT
-                )
-            """)
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS perfil_usuario (
-                    clave TEXT PRIMARY KEY,
-                    valor TEXT
-                )
-            """)
-            conn.commit()
-    def fijar_estado(self, estado, datos=None):
-        self.estado_pendiente = estado
-        self.datos_pendientes = datos or {}
+    def procesar(self, entrada_raw):
+        if not entrada_raw or not entrada_raw.strip():
+            return "Te escucho, " + self._saludo_trato() + "."
 
-    def limpiar_estado(self):
-        self.estado_pendiente = None
-        self.datos_pendientes = {}
+        texto = entrada_raw.strip()
+        norm = self._normalizar(texto)
 
-    def guardar_contacto(self, nombre, telefono, etiqueta="general"):
-        nombre_limpio = nombre.strip().title()
-        tel_limpio = "".join(c for c in telefono if c.isdigit() or c == "+")
-        with self._conectar() as conn:
-            cur = conn.cursor()
-            cur.execute("""
-                INSERT INTO contactos (nombre, telefono, etiqueta)
-                VALUES (?, ?, ?)
-                ON CONFLICT(nombre) DO UPDATE SET
-                    telefono = excluded.telefono,
-                    etiqueta = excluded.etiqueta
-            """, (nombre_limpio, tel_limpio, etiqueta))
-            conn.commit()
-        return nombre_limpio, tel_limpio
+        # 1. Resolver flujos pendientes (memoria multi-turno)
+        if self.cerebro.estado_pendiente:
+            resp_estado = self._manejar_estado_pendiente(texto, norm)
+            if resp_estado is not None:
+                return resp_estado
 
-    def buscar_contacto(self, consulta):
-        q = f"%{consulta.strip().lower()}%"
-        with self._conectar() as conn:
-            cur = conn.cursor()
-            cur.execute("""
-                SELECT nombre, telefono, etiqueta FROM contactos
-                WHERE LOWER(nombre) LIKE ? OR telefono LIKE ?
-                LIMIT 1
-            """, (q, q))
-            fila = cur.fetchone()
-        if fila:
-            return {"nombre": fila[0], "telefono": fila[1], "etiqueta": fila[2]}
-        return None
+        # 2. Comandos directos de sistema y ciencia ficción
+        return self._enrutar_intencion(texto, norm)
 
-    def guardar_recuerdo(self, texto, tipo="charla"):
-        ahora = datetime.now().isoformat()
-        with self._conectar() as conn:
-            cur = conn.cursor()
-            cur.execute(
-                "INSERT INTO recuerdos (tipo, contenido, fecha) VALUES (?, ?, ?)",
-                (tipo, texto.strip(), ahora)
+    def _manejar_estado_pendiente(self, texto, norm):
+        estado = self.cerebro.estado_pendiente
+        datos = self.cerebro.datos_pendientes
+
+        if any(p in norm for p in ["cancela", "olvidalo", "olvídalo", "no importa", "dejalo"]):
+            self.cerebro.limpiar_estado()
+            return f"Entendido, {self._saludo_trato()}. Operación cancelada."
+
+        if estado == "esperando_nombre_contacto":
+            telefono = datos.get("telefono", "")
+            nombre, tel = self.cerebro.guardar_contacto(texto, telefono)
+            self.cerebro.limpiar_estado()
+            return f"Listo, {self._saludo_trato()}. Guardé a {nombre} con el número {tel} en mi agenda."
+
+        if estado == "esperando_destino_mensaje":
+            contacto = self.cerebro.buscar_contacto(texto)
+            if contacto:
+                self.cerebro.fijar_estado("esperando_cuerpo_mensaje", {
+                    "nombre": contacto["nombre"],
+                    "telefono": contacto["telefono"]
+                })
+                return f"Perfecto, para {contacto['nombre']}. ¿Qué quieres que diga el mensaje?"
+            nums = re.findall(r"\+?\d[\d\s\-]{6,14}", texto)
+            if nums:
+                tel = "".join(c for c in nums[0] if c.isdigit() or c == "+")
+                self.cerebro.fijar_estado("esperando_cuerpo_mensaje", {
+                    "nombre": tel,
+                    "telefono": tel
+                })
+                return f"De acuerdo, al número {tel}. Dictame el texto del mensaje."
+            return f"No tengo a '{texto}' en mi agenda todavía. Dime su número o un contacto guardado."
+
+        if estado == "esperando_cuerpo_mensaje":
+            cuerpo = texto[0].upper() + texto[1:]
+            if not cuerpo.endswith((".", "!", "?")):
+                cuerpo += "."
+            datos["mensaje"] = cuerpo
+            self.cerebro.fijar_estado("confirmar_envio_mensaje", datos)
+            return (
+                f"Redacté esto para {datos['nombre']}: \"{cuerpo}\" "
+                f"¿Lo envío ahora por WhatsApp?"
             )
-            conn.commit()
 
-    def _tiempo_humano(self, fecha_iso):
-        try:
-            dt = datetime.fromisoformat(fecha_iso)
-            diff = datetime.now() - dt
-            mins = int(diff.total_seconds() // 60)
-            if mins < 2:
-                return "hace un instante"
-            if mins < 60:
-                return f"hace {mins} minutos"
-            horas = mins // 60
-            if horas < 24:
-                return f"hace {horas} horas"
-            dias = horas // 24
-            if dias == 1:
-                return "ayer"
-            return f"hace {dias} días"
-        except Exception:
-            return "hace un tiempo"
+        if estado == "confirmar_envio_mensaje":
+            if any(p in norm for p in ["si", "sí", "envia", "envía", "dale", "manda", "hazlo", "confirmo"]):
+                ok, res = self.acciones.enviar_whatsapp(datos["telefono"], datos["mensaje"])
+                self.cerebro.limpiar_estado()
+                return res
+            self.cerebro.limpiar_estado()
+            return "De acuerdo, no lo envié. Avísame si quieres redactar otro."
 
-    def recordar_relevante(self, texto_actual):
-        palabras = [p.lower() for p in texto_actual.split() if len(p) > 4]
-        if not palabras:
-            return None
-        with self._conectar() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT contenido, fecha FROM recuerdos ORDER BY id DESC LIMIT 30")
-            filas = cur.fetchall()
-        for contenido, fecha in filas:
-            if contenido.lower() == texto_actual.lower():
-                continue
-            if any(p in contenido.lower() for p in palabras):
-                cuando = self._tiempo_humano(fecha)
-                return f"{cuando} me comentaste sobre '{contenido}'"
         return None
+    def _enrutar_intencion(self, texto, norm):
+        trato = self._saludo_trato()
+
+        # Identidad y Copyright
+        if any(p in norm for p in ["quien eres", "quién eres", "tu creador", "copyright", "quien te creo"]):
+            return (
+                "Soy Liria, tu inteligencia artificial autónoma. "
+                "Fui diseñada y desarrollada por Jean en Ciudad Guayana, Venezuela. "
+                "Copyright 2026 Jean — Liria AI."
+            )
+
+        # Telemetría del sistema (batería, temperatura, estado)
+        if any(p in norm for p in ["batería", "energia", "energía", "temperatura", "diagnostico", "diagnóstico", "estado del sistema"]):
+            tel = self.acciones.obtener_telemetria()
+            estado_carga = "conectado a corriente" if tel["cargando"] else "funcionando con batería"
+            alerta = " Temperatura algo elevada, sugiero evitar carga pesada." if tel["temperatura"] > 41.0 else " Temperatura óptima."
+            return (
+                f"Reporte del sistema, {trato}: batería al {tel['nivel']}%, {estado_carga}, "
+                f"núcleo a {tel['temperatura']} grados.{alerta}"
+            )
+
+        # Control exacto de volumen (0% a 100%)
+        if "volumen" in norm:
+            nums = re.findall(r"\d{1,3}", norm)
+            if nums:
+                _, msg = self.acciones.ajustar_volumen_porcentaje(int(nums[0]))
+                return msg
+            if any(p in norm for p in ["sube", "alto", "maximo", "máximo"]):
+                _, msg = self.acciones.ajustar_volumen_porcentaje(90)
+                return msg
+            if any(p in norm for p in ["baja", "bajo", "silencio", "minimo", "mínimo"]):
+                _, msg = self.acciones.ajustar_volumen_porcentaje(20)
+                return msg
+
+        # Guardar número / contacto
+        if any(p in norm for p in ["guarda", "anota", "registra", "agrega"]) and any(p in norm for p in ["numero", "contacto", "telefono", "04"]):
+            nums = re.findall(r"\+?\d[\d\s\-]{6,14}", texto)
+            if nums:
+                tel = "".join(c for c in nums[0] if c.isdigit() or c == "+")
+                self.cerebro.fijar_estado("esperando_nombre_contacto", {"telefono": tel})
+                return f"Detecté el número {tel}, {trato}. ¿Con qué nombre lo guardo?"
+            return f"Claro, {trato}. Dime el número de teléfono que quieres registrar."
+
+        # Redactar o enviar mensaje
+        if any(p in norm for p in ["redacta", "escribe", "manda", "envia", "envía"]) and any(p in norm for p in ["mensaje", "whatsapp", "texto"]):
+            self.cerebro.fijar_estado("esperando_destino_mensaje", {})
+            return f"Con gusto, {trato}. ¿A quién va dirigido el mensaje? Dime el nombre o el número."
+
+        # Llamar a contacto o número
+        if norm.startswith(("llama ", "llamar ", "haz una llamada")):
+            objetivo = re.sub(r"^(llama a|llamar a|llama|llamar|haz una llamada a)\s*", "", norm).strip()
+            contacto = self.cerebro.buscar_contacto(objetivo)
+            if contacto:
+                _, msg = self.acciones.hacer_llamada(contacto["telefono"])
+                return f"{msg} ({contacto['nombre']})"
+            nums = re.findall(r"\+?\d[\d\s\-]{6,14}", objetivo)
+            if nums:
+                _, msg = self.acciones.hacer_llamada(nums[0])
+                return msg
+            return f"No encontré a '{objetivo}' en tu agenda, {trato}."
+
+        # Tasa BCV
+        if any(p in norm for p in ["bcv", "dolar", "tasa", "precio del dolar"]):
+            return self._consultar_bcv()
+
+        # Abrir aplicaciones
+        if norm.startswith(("abre ", "abrir ", "inicia ")):
+            app_nombre = re.sub(r"^(abre|abrir|inicia)\s*", "", norm).strip()
+            _, msg = self.acciones.abrir_app(app_nombre)
+            return msg
+
+        # Hora y fecha
+        if any(p in norm for p in ["que hora es", "qué hora es", "la hora"]):
+            ahora = datetime.now().strftime("%I:%M %p")
+            return f"Son las {ahora}, {trato}."
+
+        return self._conversacion_natural(texto, trato)
+    def _consultar_bcv(self):
+        trato = self._saludo_trato()
+        try:
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            ctx = ssl._create_unverified_context()
+
+        try:
+            req = urllib.request.Request(
+                "https://bcv.org.ve",
+                headers={"User-Agent": "Mozilla/5.0"}
+            )
+            with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+            match = re.search(r'id="dolar".*?<strong>\s*([\d,\.]+)\s*</strong>', html, re.S)
+            if match:
+                valor = match.group(1).strip()
+                return f"La tasa oficial del BCV está en {valor} bolívares por dólar, {trato}."
+            return f"Conecté con el BCV, {trato}, pero no pude leer la cifra exacta en este momento."
+        except Exception:
+            return f"No tengo acceso a internet en este instante para consultar el BCV, {trato}."
+
+    def _conversacion_natural(self, texto, trato):
+        recuerdo = self.cerebro.recordar_relevante(texto)
+        self.cerebro.guardar_recuerdo(texto, tipo="charla")
+
+        if recuerdo:
+            return f"Te entiendo, {trato}. Por cierto, {recuerdo}. ¿Seguimos trabajando sobre eso?"
+
+        if "?" in texto:
+            return f"Buena pregunta, {trato}. Déjame analizarlo contigo: ¿qué enfoque prefieres que tomemos?"
+
+        return f"Recibido, {trato}. Lo tengo registrado en mi memoria activa. ¿Qué siguiente paso quieres que ejecutemos?"
