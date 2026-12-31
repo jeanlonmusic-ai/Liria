@@ -2,7 +2,6 @@
 # © 2026 Jean — Liria AI | Todos los derechos reservados.
 import urllib.parse
 
-
 class AccionesTelefono:
     def __init__(self):
         self.es_android = False
@@ -135,4 +134,3 @@ class AccionesTelefono:
             return False, f"No encontré la aplicación {nombre_app}."
         except Exception as e:
             return False, f"Error al abrir aplicación: {e}"
-
