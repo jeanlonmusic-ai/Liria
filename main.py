@@ -158,7 +158,6 @@ class LiriaHumanaApp(App):
         raiz.add_widget(fila_texto)
 
         return raiz
-
     def on_start(self):
         liria_voz.iniciar(
             cb_estado=lambda est: Clock.schedule_once(lambda dt: self._actualizar_estado_ui(est), 0),
@@ -166,6 +165,7 @@ class LiriaHumanaApp(App):
             cb_nivel_voz=lambda rms: setattr(self.aura, "nivel_voz", max(0.0, rms))
         )
         Clock.schedule_once(lambda dt: self._responder_y_hablar("Hola Jean, ya estoy aquí contigo. Dime, ¿qué hacemos hoy?"), 1.0)
+
     def _actualizar_estado_ui(self, estado):
         self.aura.estado = estado
         textos = {
@@ -221,7 +221,6 @@ class LiriaHumanaApp(App):
     def _responder_y_hablar(self, respuesta):
         self.lbl_voz_liria.text = respuesta
         liria_voz.decir(respuesta, interrumpir=True)
-
     def abrir_ajustes_voz(self, *args):
         box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(8))
         lbl_diag = Label(
@@ -239,6 +238,22 @@ class LiriaHumanaApp(App):
         lbl_v = Label(text=f"Velocidad: {liria_voz.velocidad:.2f}", size_hint_y=None, height=dp(22))
         sld_v = Slider(min=0.75, max=1.35, value=liria_voz.velocidad, size_hint_y=None, height=dp(32))
         sld_v.bind(value=lambda i, v: (setattr(lbl_v, "text", f"Velocidad: {v:.2f}"), liria_voz.configurar_voz(velocidad=v)))
+
+        btn_cambiar_voz = Button(
+            text="Cambiar Voz Humana HD",
+            size_hint_y=None,
+            height=dp(40),
+            background_normal="",
+            background_color=(0.42, 0.22, 0.78, 1),
+            color=(1, 1, 1, 1)
+        )
+
+        def _rotar_voz(inst):
+            liria_voz.cambiar_siguiente_voz()
+            lbl_diag.text = f"Estado: {liria_voz.diagnostico}"
+            liria_voz.decir("Hola Jean, prueba cómo suena mi voz ahora.")
+
+        btn_cambiar_voz.bind(on_release=_rotar_voz)
 
         btn_manos = Button(
             text="Micrófono Continuo: ON" if liria_voz.modo_manos_libres else "Micrófono Continuo: OFF",
@@ -277,10 +292,11 @@ class LiriaHumanaApp(App):
         box.add_widget(sld_t)
         box.add_widget(lbl_v)
         box.add_widget(sld_v)
+        box.add_widget(btn_cambiar_voz)
         box.add_widget(btn_manos)
         box.add_widget(btn_probar)
 
-        Popup(title="Configurar a Liria", content=box, size_hint=(0.90, 0.72)).open()
+        Popup(title="Configurar a Liria", content=box, size_hint=(0.90, 0.78)).open()
 
 if __name__ == "__main__":
     LiriaHumanaApp().run()
