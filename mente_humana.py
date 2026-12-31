@@ -6,7 +6,7 @@ import urllib.request
 from datetime import datetime
 from cerebro_humano import CerebroHumano
 from acciones_telefono import AccionesTelefono
-
+from companero_neon import CompaneroNeon
 
 class MenteHumana:
     def __init__(self, modo_creador=True):
@@ -14,6 +14,7 @@ class MenteHumana:
         self.nombre_usuario = "Jean" if modo_creador else "Usuario"
         self.cerebro = CerebroHumano()
         self.acciones = AccionesTelefono()
+        self.neon = CompaneroNeon(cerebro=self.cerebro, acciones=self.acciones)
 
     def _saludo_trato(self):
         return self.nombre_usuario if self.modo_creador else "amigo"
@@ -103,6 +104,12 @@ class MenteHumana:
     def _enrutar_intencion(self, texto, norm):
         trato = self._saludo_trato()
 
+        if norm.startswith(("neon", "neón", "habla con neon", "oye neon", "dile a neon")):
+            consulta_neon = re.sub(r"^(habla con|oye|dile a)?\s*ne[oó]n[\s,:\-]*", "", texto, flags=re.I).strip()
+            if not consulta_neon:
+                consulta_neon = "preséntate"
+            return self.neon.procesar_neon(consulta_neon, es_creador=self.modo_creador)
+
         if any(p in norm for p in ["quien eres", "quién eres", "tu creador", "copyright", "quien te creo"]):
             return (
                 "Soy Liria, tu inteligencia artificial autónoma. "
@@ -169,7 +176,6 @@ class MenteHumana:
 
         return self._conversacion_natural(texto, trato)
 
-
     def _consultar_bcv(self):
         trato = self._saludo_trato()
         try:
@@ -210,6 +216,4 @@ class MenteHumana:
         self.nombre_usuario = nombre_creador if es_creador else "Usuario"
         return self.procesar(texto)
 
-
 mente_liria = MenteHumana()
-
