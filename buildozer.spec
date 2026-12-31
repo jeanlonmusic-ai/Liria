@@ -5,7 +5,9 @@ package.name = liriaviva
 package.domain = org.liria.humana
 
 source.dir = .
-source.include_exts = py,png,jpg,kv,json,xml,onnx,txt,data
+# Comentado para incluir los archivos sin extension de voz_offline/espeak-ng-data
+# source.include_exts = py,png,jpg,kv,json,xml,onnx,txt,data
+source.exclude_dirs = tests, bin, .git, .github, __pycache__
 source.include_patterns = voz_offline/*,voz_offline/**/*
 
 version = 1.0.0
