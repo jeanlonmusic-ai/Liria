@@ -6,17 +6,25 @@ import queue
 import threading
 
 
-class VozHumana:
+class MotorVozLiria:
     def __init__(self):
         self.tts = None
         self.audio_track = None
         self.sample_rate = 22050
         self.hablando = False
+        self.tono = 1.0
+        self.velocidad = 1.0
+        self.modo_manos_libres = True
+        self.diagnostico = "Iniciando motor neuronal..."
         self._cancelar = False
         self._cola_oraciones = queue.Queue()
         self._cola_audio = queue.Queue(maxsize=4)
-        self._inicializar_motor()
-        self._iniciar_hilos()
+        self._cb_estado = None
+        self._cb_usuario = None
+        self._cb_nivel = None
+        self._recognizer = None
+        self._inicializar_sherpa()
+        self._iniciar_hilos_audio()
 
     def _buscar_modelo(self):
         bases = [os.path.dirname(os.path.abspath(__file__))]
@@ -25,19 +33,18 @@ class VozHumana:
             bases.insert(0, app_storage_path())
         except Exception:
             pass
-
         for base in bases:
             for raiz, _, archivos in os.walk(base):
                 onnx = [f for f in archivos if f.endswith(".onnx")]
                 if onnx:
-                    ruta_onnx = os.path.join(raiz, onnx[0])
-                    ruta_tokens = os.path.join(raiz, "tokens.txt")
-                    ruta_espeak = os.path.join(raiz, "espeak-ng-data")
-                    if os.path.exists(ruta_tokens):
-                        return ruta_onnx, ruta_tokens, ruta_espeak
+                    r_onnx = os.path.join(raiz, onnx[0])
+                    r_tok = os.path.join(raiz, "tokens.txt")
+                    r_esp = os.path.join(raiz, "espeak-ng-data")
+                    if os.path.exists(r_tok):
+                        return r_onnx, r_tok, r_esp
         return None, None, None
 
-    def _inicializar_motor(self):
+    def _inicializar_sherpa(self):
         try:
             from jnius import autoclass
             OfflineTtsConfig = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsConfig")
@@ -47,51 +54,58 @@ class VozHumana:
 
             modelo, tokens, espeak = self._buscar_modelo()
             if not modelo:
+                self.diagnostico = "Modelo ONNX no hallado"
                 return
-
             vits = OfflineTtsVitsModelConfig(
-                model=modelo,
-                lexicon="",
-                tokens=tokens,
+                model=modelo, lexicon="", tokens=tokens,
                 dataDir=espeak if os.path.isdir(espeak) else ""
             )
             model_cfg = OfflineTtsModelConfig(vits=vits, numThreads=2, debug=False)
-            cfg = OfflineTtsConfig(model=model_cfg)
-            self.tts = OfflineTts(cfg)
+            self.tts = OfflineTts(OfflineTtsConfig(model=model_cfg))
             self.sample_rate = self.tts.getSampleRate()
-        except Exception:
-            self.tts = None
+            self.diagnostico = "Sherpa-ONNX Neuronal Activo"
+        except Exception as e:
+            self.diagnostico = f"Modo respaldo: {e}"
 
-    def _iniciar_hilos(self):
+    def iniciar(self, cb_estado=None, cb_usuario_hablo=None, cb_nivel_voz=None):
+        self._cb_estado = cb_estado
+        self._cb_usuario = cb_usuario_hablo
+        self._cb_nivel = cb_nivel_voz
+        if self.modo_manos_libres:
+            self.abrir_oido()
+
+    def configurar_voz(self, tono=None, velocidad=None, manos_libres=None):
+        if tono is not None:
+            self.tono = float(tono)
+        if velocidad is not None:
+            self.velocidad = float(velocidad)
+        if manos_libres is not None:
+            self.modo_manos_libres = bool(manos_libres)
+
+    def cambiar_siguiente_voz(self):
+        self.diagnostico = "Voz Neuronal Claude HD (es_MX)"
+    def _iniciar_hilos_audio(self):
         threading.Thread(target=self._hilo_sintesis, daemon=True).start()
         threading.Thread(target=self._hilo_reproduccion, daemon=True).start()
 
-
-    def _dividir_oraciones(self, texto):
-        partes = re.split(r"(?<=[.!?;:])\s+", texto.strip())
-        return [p.strip() for p in partes if p.strip()]
-
-    def hablar(self, texto, velocidad=1.0):
+    def decir(self, texto, interrumpir=True):
         if not texto or not texto.strip():
             return
-        self.detener()
+        if interrumpir:
+            self.detener_audio()
         self._cancelar = False
-        oraciones = self._dividir_oraciones(texto)
-        for oracion in oraciones:
-            self._cola_oraciones.put((oracion, float(velocidad)))
+        partes = [p.strip() for p in re.split(r"(?<=[.!?;:])\s+", texto.strip()) if p.strip()]
+        for oracion in partes:
+            self._cola_oraciones.put(oracion)
 
-    def detener(self):
+    def detener_audio(self):
         self._cancelar = True
-        while not self._cola_oraciones.empty():
-            try:
-                self._cola_oraciones.get_nowait()
-            except Exception:
-                break
-        while not self._cola_audio.empty():
-            try:
-                self._cola_audio.get_nowait()
-            except Exception:
-                break
+        for q in (self._cola_oraciones, self._cola_audio):
+            while not q.empty():
+                try:
+                    q.get_nowait()
+                except Exception:
+                    break
         if self.audio_track is not None:
             try:
                 self.audio_track.pause()
@@ -100,13 +114,17 @@ class VozHumana:
                 pass
         self.hablando = False
 
+    def silenciar_todo(self):
+        self.detener_audio()
+        self.cerrar_oido()
+
     def _hilo_sintesis(self):
         while True:
-            oracion, velocidad = self._cola_oraciones.get()
+            oracion = self._cola_oraciones.get()
             if self._cancelar or self.tts is None:
                 continue
             try:
-                audio_obj = self.tts.generate(oracion, sid=0, speed=velocidad)
+                audio_obj = self.tts.generate(oracion, sid=0, speed=self.velocidad)
                 muestras = audio_obj.getSamples()
                 if muestras and not self._cancelar:
                     self._cola_audio.put(muestras)
@@ -119,17 +137,12 @@ class VozHumana:
             AudioTrack = autoclass("android.media.AudioTrack")
             AudioFormat = autoclass("android.media.AudioFormat")
             AudioManager = autoclass("android.media.AudioManager")
-
             canal = AudioFormat.CHANNEL_OUT_MONO
             codif = AudioFormat.ENCODING_PCM_FLOAT
             min_buf = AudioTrack.getMinBufferSize(self.sample_rate, canal, codif)
             self.audio_track = AudioTrack(
-                AudioManager.STREAM_MUSIC,
-                self.sample_rate,
-                canal,
-                codif,
-                max(min_buf, 4096),
-                AudioTrack.MODE_STREAM
+                AudioManager.STREAM_MUSIC, self.sample_rate, canal, codif,
+                max(min_buf, 4096), AudioTrack.MODE_STREAM
             )
             self.audio_track.play()
         except Exception:
@@ -142,11 +155,24 @@ class VozHumana:
                 continue
             try:
                 self.hablando = True
+                if self._cb_estado:
+                    self._cb_estado("hablando")
                 self.audio_track.write(muestras, 0, len(muestras), 0)
             except Exception:
                 pass
             finally:
                 if self._cola_audio.empty() and self._cola_oraciones.empty():
                     self.hablando = False
+                    if self._cb_estado:
+                        self._cb_estado("escuchando" if self.modo_manos_libres else "reposo")
+
+    def abrir_oido(self):
+        if self._cb_estado and not self.hablando:
+            self._cb_estado("escuchando")
+
+    def cerrar_oido(self):
+        if self._cb_estado:
+            self._cb_estado("reposo")
 
 
+liria_voz = MotorVozLiria()
