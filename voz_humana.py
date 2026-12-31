@@ -125,3 +125,239 @@ if EN_ANDROID:
         def onPartialResults(self, partialResults): pass
         @java_method('(ILandroid/os/Bundle;)V')
         def onEvent(self, eventType, params): pass
+class CerebroVocalLiria:
+    def __init__(self):
+        self.tts = None
+        self.listo = False
+        self.inicializando = False
+        self.hablando = False
+        self.escuchando = False
+        self.modo_manos_libres = True
+        self.tono = 1.06
+        self.velocidad = 1.02
+        self.cola = []
+        self.cb_estado = None
+        self.cb_usuario_hablo = None
+        self.cb_nivel_voz = None
+        self.recognizer = None
+        self._lock = threading.Lock()
+
+    def solicitar_permisos(self):
+        if not EN_ANDROID:
+            return
+        try:
+            request_permissions([Permission.RECORD_AUDIO, Permission.MODIFY_AUDIO_SETTINGS])
+        except Exception:
+            pass
+
+    def iniciar(self, cb_estado=None, cb_usuario_hablo=None, cb_nivel_voz=None):
+        if cb_estado:
+            self.cb_estado = cb_estado
+        if cb_usuario_hablo:
+            self.cb_usuario_hablo = cb_usuario_hablo
+        if cb_nivel_voz:
+            self.cb_nivel_voz = cb_nivel_voz
+
+        if not EN_ANDROID:
+            return False
+        self.solicitar_permisos()
+        with self._lock:
+            if self.listo and self.tts is not None:
+                return True
+            if self.inicializando:
+                return True
+            self.inicializando = True
+        self._crear_tts_ui()
+        return True
+
+    @run_on_ui_thread
+    def _crear_tts_ui(self):
+        try:
+            actividad = PythonActivity.mActivity
+            if actividad is None:
+                self.inicializando = False
+                return
+            ctx = cast('android.content.Context', actividad)
+            self._init_listener = TTSInitListener(self._on_tts_listo)
+            self._utt_listener = TTSUtteranceListener(self._on_empezo_hablar, self._on_termino_hablar)
+            self.tts = TextToSpeech(ctx, self._init_listener)
+        except Exception as e:
+            print(f"[VOZ_HUMANA] Error creando TTS: {e}")
+            self.inicializando = False
+
+    def _on_tts_listo(self, status):
+        self.inicializando = False
+        if status == 0 and self.tts is not None:
+            try:
+                for args in [("es", "US"), ("es", "MX"), ("es", "ES"), ("es", "VE"), ("es",)]:
+                    if self.tts.setLanguage(Locale(*args)) >= 0:
+                        break
+                else:
+                    self.tts.setLanguage(Locale.getDefault())
+
+                self.tts.setPitch(self.tono)
+                self.tts.setSpeechRate(self.velocidad)
+                self.tts.setOnUtteranceProgressListener(self._utt_listener)
+                self.listo = True
+
+                if self.cola:
+                    pendientes = list(self.cola)
+                    self.cola.clear()
+                    for msg in pendientes:
+                        self._hablar_ui(msg, False)
+            except Exception as e:
+                print(f"[VOZ_HUMANA] Error idioma: {e}")
+
+    def _on_empezo_hablar(self):
+        self.hablando = True
+        if self.cb_estado:
+            self.cb_estado("hablando")
+
+    def _on_termino_hablar(self):
+        self.hablando = False
+        if self.cb_estado:
+            self.cb_estado("reposo")
+        if self.modo_manos_libres:
+            threading.Timer(0.35, self.abrir_oido).start()
+
+    def configurar_voz(self, tono=None, velocidad=None, manos_libres=None):
+        if tono is not None:
+            self.tono = max(0.75, min(1.35, float(tono)))
+        if velocidad is not None:
+            self.velocidad = max(0.75, min(1.35, float(velocidad)))
+        if manos_libres is not None:
+            self.modo_manos_libres = bool(manos_libres)
+        if EN_ANDROID and self.tts is not None and self.listo:
+            self._aplicar_parametros_ui()
+
+    @run_on_ui_thread
+    def _aplicar_parametros_ui(self):
+        try:
+            self.tts.setPitch(self.tono)
+            self.tts.setSpeechRate(self.velocidad)
+        except Exception:
+            pass
+
+    def subir_volumen_si_bajo(self):
+        if not EN_ANDROID:
+            return
+        try:
+            actividad = PythonActivity.mActivity
+            audio_mgr = actividad.getSystemService(Context.AUDIO_SERVICE)
+            if audio_mgr:
+                vol = audio_mgr.getStreamVolume(AudioManager.STREAM_MUSIC)
+                vmax = audio_mgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                if vol < max(1, int(vmax * 0.5)) and vmax > 0:
+                    audio_mgr.setStreamVolume(AudioManager.STREAM_MUSIC, max(1, int(vmax * 0.85)), 0)
+        except Exception:
+            pass
+
+    def decir(self, texto, interrumpir=True):
+        limpio = limpiar_texto_natural(texto)
+        if not limpio:
+            return False
+        if not EN_ANDROID:
+            print(f"[LIRIA DICE]: {limpio}")
+            return True
+
+        self.cerrar_oido()
+        self.subir_volumen_si_bajo()
+
+        if not self.listo or self.tts is None:
+            if interrumpir:
+                self.cola.clear()
+            self.cola.append(limpio)
+            self.iniciar()
+            return True
+
+        self._hablar_ui(limpio, interrumpir)
+        return True
+
+    @run_on_ui_thread
+    def _hablar_ui(self, texto, interrumpir):
+        try:
+            if self.tts is None:
+                return
+            modo = TextToSpeech.QUEUE_FLUSH if interrumpir else TextToSpeech.QUEUE_ADD
+            mapa = HashMap()
+            mapa.put(TextToSpeechEngine.KEY_PARAM_STREAM, str(AudioManager.STREAM_MUSIC))
+            mapa.put(TextToSpeechEngine.KEY_PARAM_UTTERANCE_ID, f"liria_{int(time.time()*1000)}")
+            self.tts.speak(texto, modo, mapa)
+        except Exception as e:
+            print(f"[VOZ_HUMANA] Error speak: {e}")
+
+    @run_on_ui_thread
+    def abrir_oido(self):
+        if not EN_ANDROID or self.hablando or not self.modo_manos_libres:
+            return
+        try:
+            actividad = PythonActivity.mActivity
+            if actividad is None:
+                return
+            ctx = cast('android.content.Context', actividad)
+            if self.recognizer is not None:
+                try:
+                    self.recognizer.destroy()
+                except Exception:
+                    pass
+            self.recognizer = SpeechRecognizer.createSpeechRecognizer(ctx)
+            self._rec_listener = OidoContinuoListener(
+                self._on_reconocido,
+                self._on_nivel_audio,
+                self._on_error_oido
+            )
+            self.recognizer.setRecognitionListener(self._rec_listener)
+
+            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-VE")
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, False)
+            self.escuchando = True
+            if self.cb_estado:
+                self.cb_estado("escuchando")
+            self.recognizer.startListening(intent)
+        except Exception as e:
+            print(f"[VOZ_HUMANA] Error abriendo oído: {e}")
+
+    @run_on_ui_thread
+    def cerrar_oido(self):
+        self.escuchando = False
+        try:
+            if self.recognizer is not None:
+                self.recognizer.stopListening()
+                self.recognizer.destroy()
+                self.recognizer = None
+        except Exception:
+            pass
+
+    def _on_reconocido(self, texto):
+        self.escuchando = False
+        if self.cb_estado:
+            self.cb_estado("pensando")
+        if self.cb_usuario_hablo and texto.strip():
+            self.cb_usuario_hablo(texto.strip())
+
+    def _on_nivel_audio(self, rms):
+        if self.cb_nivel_voz:
+            self.cb_nivel_voz(rms)
+
+    def _on_error_oido(self, codigo):
+        self.escuchando = False
+        if self.cb_estado:
+            self.cb_estado("reposo")
+        if self.modo_manos_libres and not self.hablando:
+            threading.Timer(0.8, self.abrir_oido).start()
+
+    @run_on_ui_thread
+    def silenciar_todo(self):
+        self.modo_manos_libres = False
+        self.cola.clear()
+        self.cerrar_oido()
+        try:
+            if self.tts is not None:
+                self.tts.stop()
+        except Exception:
+            pass
+
+liria_voz = CerebroVocalLiria()
+
