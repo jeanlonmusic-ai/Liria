@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
+# © 2026 Jean — Liria AI (jeanlonmusic-ai)
 import os
 import re
 import glob
 
-def before_apk_assemble(toolchain):
+def before_apk_build(toolchain):
     patrones = [
         ".buildozer/android/platform/build-*/dists/*/src/main/AndroidManifest.xml",
         ".buildozer/android/platform/build-*/dists/*/AndroidManifest.xml",
@@ -20,6 +21,13 @@ def before_apk_assemble(toolchain):
         "        <intent>\n"
         '            <action android:name="android.speech.RecognitionService" />\n'
         "        </intent>\n"
+        '        <package android:name="com.whatsapp" />\n'
+        '        <package android:name="com.google.android.youtube" />\n'
+        '        <package android:name="com.android.chrome" />\n'
+        '        <package android:name="com.instagram.android" />\n'
+        '        <package android:name="com.zhiliaoapp.musically" />\n'
+        '        <package android:name="com.facebook.katana" />\n'
+        '        <package android:name="com.spotify.music" />\n'
         "    </queries>\n"
     )
 
