@@ -11,10 +11,12 @@ version = 1.0.0
 
 requirements = python3==3.11.9,kivy==2.3.0,pyjnius,android,requests,urllib3,certifi,charset-normalizer,idna
 
+services = heyliria:servicio_hey_liria.py:foreground
+
 orientation = portrait
 fullscreen = 0
 
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,MODIFY_AUDIO_SETTINGS,VIBRATE,WAKE_LOCK
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,MODIFY_AUDIO_SETTINGS,VIBRATE,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,POST_NOTIFICATIONS
 
 android.api = 34
 android.minapi = 24
