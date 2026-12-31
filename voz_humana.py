@@ -3,7 +3,79 @@
 import os
 import re
 import queue
+import math
+import struct
 import threading
+
+try:
+    from android.runnable import run_on_ui_thread
+    from jnius import PythonJavaClass, java_method, autoclass
+    _ANDROID_OK = True
+except Exception:
+    _ANDROID_OK = False
+    def run_on_ui_thread(fn):
+        return fn
+
+if _ANDROID_OK:
+    class _EscuchaAndroid(PythonJavaClass):
+        __javainterfaces__ = ["android/speech/RecognitionListener"]
+        __javacontext__ = "app"
+
+        def __init__(self, motor):
+            super().__init__()
+            self.motor = motor
+
+        @java_method("(Landroid/os/Bundle;)V")
+        def onReadyForSpeech(self, params):
+            if self.motor._cb_estado and not self.motor.hablando:
+                self.motor._cb_estado("escuchando")
+
+        @java_method("()V")
+        def onBeginningOfSpeech(self):
+            pass
+
+        @java_method("(F)V")
+        def onRmsChanged(self, rmsdB):
+            if self.motor._cb_nivel and not self.motor.hablando:
+                self.motor._cb_nivel(max(0.0, float(rmsdB)))
+
+        @java_method("([B)V")
+        def onBufferReceived(self, buffer):
+            pass
+
+        @java_method("()V")
+        def onEndOfSpeech(self):
+            pass
+
+        @java_method("(I)V")
+        def onError(self, error):
+            self.motor._oido_activo = False
+            if self.motor.modo_manos_libres and not self.motor.hablando:
+                threading.Timer(0.7, self.motor.abrir_oido).start()
+
+        @java_method("(Landroid/os/Bundle;)V")
+        def onResults(self, results):
+            self.motor._oido_activo = False
+            try:
+                SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
+                lista = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                if lista and lista.size() > 0 and not self.motor.hablando:
+                    texto = str(lista.get(0)).strip()
+                    if texto and self.motor._cb_usuario:
+                        self.motor._cb_usuario(texto)
+                        return
+            except Exception as e:
+                self.motor.diagnostico = f"Error oido: {e}"
+            if self.motor.modo_manos_libres and not self.motor.hablando:
+                threading.Timer(0.4, self.motor.abrir_oido).start()
+
+        @java_method("(Landroid/os/Bundle;)V")
+        def onPartialResults(self, partialResults):
+            pass
+
+        @java_method("(ILandroid/os/Bundle;)V")
+        def onEvent(self, eventType, params):
+            pass
 
 class MotorVozLiria:
     def __init__(self):
@@ -17,6 +89,9 @@ class MotorVozLiria:
         self.modo_manos_libres = True
         self.diagnostico = "Iniciando motor neuronal..."
         self._cancelar = False
+        self._oido_activo = False
+        self._recognizer = None
+        self._listener = None
         self._cola_oraciones = queue.Queue()
         self._cola_audio = queue.Queue(maxsize=6)
         self._cb_estado = None
@@ -26,7 +101,6 @@ class MotorVozLiria:
         if self.tts is None:
             self._inicializar_tts_android()
         self._iniciar_hilos_audio()
-
     def _buscar_modelo(self):
         bases = [os.path.dirname(os.path.abspath(__file__))]
         try:
@@ -47,7 +121,6 @@ class MotorVozLiria:
 
     def _inicializar_sherpa(self):
         try:
-            from jnius import autoclass
             OfflineTtsConfig = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsConfig")
             OfflineTtsModelConfig = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsModelConfig")
             OfflineTtsVitsModelConfig = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig")
@@ -70,13 +143,12 @@ class MotorVozLiria:
 
     def _inicializar_tts_android(self):
         try:
-            from jnius import autoclass
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
             self.tts_android = TextToSpeech(PythonActivity.mActivity, None)
             self.tts_android.setLanguage(Locale("es", "MX"))
-            self.diagnostico += " | Respaldo TTS Android listo"
+            self.diagnostico += " | TTS Android listo"
         except Exception as e:
             self.diagnostico += f" | Sin TTS: {e}"
 
@@ -85,7 +157,7 @@ class MotorVozLiria:
         self._cb_usuario = cb_usuario_hablo
         self._cb_nivel = cb_nivel_voz
         if self.modo_manos_libres:
-            self.abrir_oido()
+            threading.Timer(1.5, self.abrir_oido).start()
 
     def configurar_voz(self, tono=None, velocidad=None, manos_libres=None):
         if tono is not None:
@@ -96,10 +168,7 @@ class MotorVozLiria:
             self.modo_manos_libres = bool(manos_libres)
 
     def cambiar_siguiente_voz(self):
-        if self.tts is not None:
-            self.diagnostico = "Voz Neuronal Claude HD (es_MX)"
-        else:
-            self.diagnostico = "Voz Respaldo Sistema Android"
+        self.diagnostico = "Voz Neuronal Claude HD (es_MX)" if self.tts else "Voz Sistema Android"
 
     def _iniciar_hilos_audio(self):
         threading.Thread(target=self._hilo_sintesis, daemon=True).start()
@@ -108,9 +177,13 @@ class MotorVozLiria:
     def decir(self, texto, interrumpir=True):
         if not texto or not texto.strip():
             return
+        self.cerrar_oido()
         if interrumpir:
             self.detener_audio()
         self._cancelar = False
+        self.hablando = True
+        if self._cb_estado:
+            self._cb_estado("hablando")
         if self.audio_track is not None:
             try:
                 self.audio_track.play()
@@ -158,22 +231,17 @@ class MotorVozLiria:
                         self._cola_audio.put(muestras)
                 except Exception as e:
                     self.diagnostico = f"Error sintesis: {e}"
+                    self._finalizar_habla()
             elif self.tts_android is not None:
                 try:
-                    self.hablando = True
-                    if self._cb_estado:
-                        self._cb_estado("hablando")
                     self.tts_android.speak(oracion, 1, None, "liria_tts")
                 except Exception as e:
-                    self.diagnostico = f"Error TTS Android: {e}"
+                    self.diagnostico = f"Error TTS: {e}"
                 finally:
-                    self.hablando = False
-                    if self._cb_estado:
-                        self._cb_estado("escuchando" if self.modo_manos_libres else "reposo")
+                    threading.Timer(max(1.2, len(oracion) * 0.065), self._finalizar_habla).start()
 
     def _hilo_reproduccion(self):
         try:
-            from jnius import autoclass
             AudioTrack = autoclass("android.media.AudioTrack")
             AudioFormat = autoclass("android.media.AudioFormat")
             AudioManager = autoclass("android.media.AudioManager")
@@ -192,28 +260,81 @@ class MotorVozLiria:
         while True:
             muestras = self._cola_audio.get()
             if self._cancelar or self.audio_track is None:
-                self.hablando = False
+                self._finalizar_habla()
                 continue
             try:
                 self.hablando = True
                 if self._cb_estado:
                     self._cb_estado("hablando")
+                if self._cb_nivel:
+                    self._cb_nivel(8.5)
                 self.audio_track.play()
                 self.audio_track.write(muestras, 0, len(muestras), 0)
             except Exception as e:
                 self.diagnostico = f"Error write: {e}"
             finally:
                 if self._cola_audio.empty() and self._cola_oraciones.empty():
-                    self.hablando = False
-                    if self._cb_estado:
-                        self._cb_estado("escuchando" if self.modo_manos_libres else "reposo")
+                    self._finalizar_habla()
+
+    def _finalizar_habla(self):
+        self.hablando = False
+        if self.modo_manos_libres:
+            if self._cb_estado:
+                self._cb_estado("escuchando")
+            threading.Timer(0.35, self.abrir_oido).start()
+        elif self._cb_estado:
+            self._cb_estado("reposo")
 
     def abrir_oido(self):
-        if self._cb_estado and not self.hablando:
+        if self.hablando or not self.modo_manos_libres:
+            return
+        if self._cb_estado:
             self._cb_estado("escuchando")
+        if _ANDROID_OK:
+            self._iniciar_reconocedor_ui()
 
     def cerrar_oido(self):
-        if self._cb_estado:
+        self._oido_activo = False
+        if _ANDROID_OK:
+            self._detener_reconocedor_ui()
+        if self._cb_estado and not self.hablando:
             self._cb_estado("reposo")
+
+    @run_on_ui_thread
+    def _iniciar_reconocedor_ui(self):
+        if self.hablando or self._oido_activo:
+            return
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
+            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+            Intent = autoclass("android.content.Intent")
+
+            ctx = PythonActivity.mActivity
+            if ctx is None or not SpeechRecognizer.isRecognitionAvailable(ctx):
+                return
+            if self._recognizer is None:
+                self._recognizer = SpeechRecognizer.createSpeechRecognizer(ctx)
+                self._listener = _EscuchaAndroid(self)
+                self._recognizer.setRecognitionListener(self._listener)
+
+            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-VE")
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, False)
+            self._oido_activo = True
+            self._recognizer.startListening(intent)
+        except Exception as e:
+            self._oido_activo = False
+            self.diagnostico = f"Error mic: {e}"
+
+    @run_on_ui_thread
+    def _detener_reconocedor_ui(self):
+        try:
+            if self._recognizer is not None:
+                self._recognizer.stopListening()
+                self._recognizer.cancel()
+        except Exception:
+            pass
 
 liria_voz = MotorVozLiria()
