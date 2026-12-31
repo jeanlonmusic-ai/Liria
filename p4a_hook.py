@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import re
 import glob
 
 def before_apk_assemble(toolchain):
@@ -27,7 +28,17 @@ def before_apk_assemble(toolchain):
             continue
         with open(manifest_path, "r", encoding="utf-8") as f:
             xml = f.read()
+
         if "android.intent.action.TTS_SERVICE" not in xml and "<application" in xml:
             xml = xml.replace("<application", bloque_queries + "    <application", 1)
-            with open(manifest_path, "w", encoding="utf-8") as f:
-                f.write(xml)
+
+        if "ServiceHeyliria" in xml and "foregroundServiceType" not in xml:
+            xml = re.sub(
+                r'(<service[^>]*ServiceHeyliria[^>]*)>',
+                r'\1 android:foregroundServiceType="microphone">',
+                xml,
+                count=1
+            )
+
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            f.write(xml)
