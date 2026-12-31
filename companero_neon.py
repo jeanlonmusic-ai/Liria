@@ -1,0 +1,157 @@
+# -*- coding: utf-8 -*-
+# © 2026 Jean — Liria AI | Módulo Copiloto Privado: Neon
+import os
+import json
+import ssl
+import urllib.request
+
+class CompaneroNeon:
+    def __init__(self, cerebro=None, acciones=None):
+        self.cerebro = cerebro
+        self.acciones = acciones
+        self.ruta_cfg = self._obtener_ruta_config()
+        self.api_key = self._cargar_api_key()
+        self.modelo = "gemini-2.5-flash"
+
+    def _obtener_ruta_config(self):
+        try:
+            from android.storage import app_storage_path
+            base = app_storage_path()
+        except Exception:
+            base = os.path.dirname(os.path.abspath(__file__))
+        return os.path.join(base, "neon_nucleo.json")
+
+    def _cargar_api_key(self):
+        if os.path.exists(self.ruta_cfg):
+            try:
+                with open(self.ruta_cfg, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                return data.get("api_key", "").strip()
+            except Exception:
+                return ""
+        return ""
+
+    def guardar_api_key(self, clave):
+        clave_limpia = clave.strip()
+        try:
+            with open(self.ruta_cfg, "w", encoding="utf-8") as f:
+                json.dump({"api_key": clave_limpia}, f)
+            self.api_key = clave_limpia
+            return True
+        except Exception:
+            return False
+
+    def procesar_neon(self, consulta, es_creador=True):
+        if not es_creador:
+            return "Acceso denegado. Soy Neon, el copiloto privado de Jean, y solo respondo ante mi creador."
+
+        trato = "Jean"
+        texto = consulta.strip()
+        low = texto.lower()
+
+        if low.startswith(("configurar clave ", "clave api ", "api key ")):
+            nueva_clave = texto.split(" ", 2)[-1].strip()
+            if self.guardar_api_key(nueva_clave):
+                return f"Aquí Neon, {trato}. Clave guardada en el núcleo seguro del teléfono. Ya estoy conectado."
+            return "No pude guardar la clave en el almacenamiento interno."
+
+        if any(p in low for p in ["quien eres", "quién eres", "presentate", "preséntate"]):
+            estado = "en línea con núcleo Gemini" if self.api_key else "en modo táctico autónomo"
+            return (
+                f"Soy Neon, copiloto técnico y táctico exclusivo de Jean. "
+                f"Actualmente opero {estado}. Dime qué analizamos."
+            )
+
+        if any(p in low for p in ["auditoria", "auditoría", "cuantos contactos", "cuántos contactos", "estado memoria"]):
+            return self._auditar_sistema(trato)
+
+        if self.cerebro:
+            self.cerebro.guardar_recuerdo(f"[Neon] {texto}", tipo="neon")
+
+        if self.api_key:
+            resp_nube = self._consultar_gemini(texto, trato)
+            if resp_nube:
+                return resp_nube
+
+        return self._modo_tactico_offline(texto, trato)
+
+    def _auditar_sistema(self, trato):
+        resumen = [f"Reporte táctico de Neon para {trato}:"]
+        if self.cerebro:
+            try:
+                with self.cerebro._conectar() as conn:
+                    cur = conn.cursor()
+                    cur.execute("SELECT COUNT(*) FROM contactos")
+                    n_cont = cur.fetchone()[0]
+                    cur.execute("SELECT COUNT(*) FROM recuerdos")
+                    n_rec = cur.fetchone()[0]
+                resumen.append(f"Liria tiene {n_cont} contactos y {n_rec} recuerdos en su base SQLite.")
+            except Exception:
+                resumen.append("Base de memoria SQLite activa.")
+        if self.acciones:
+            tel = self.acciones.obtener_telemetria()
+            resumen.append(f"Hardware al {tel['nivel']}% de batería y {tel['temperatura']} grados.")
+        return " ".join(resumen)
+
+    def _consultar_gemini(self, prompt, trato):
+        base_api = "https://googleapis.com"
+        ruta_api = f"/v1beta/models/{self.modelo}:generateContent?key={self.api_key}"
+        url = base_api + ruta_api
+
+        historial_ctx = ""
+        if self.cerebro:
+            try:
+                with self.cerebro._conectar() as conn:
+                    cur = conn.cursor()
+                    cur.execute("SELECT contenido FROM recuerdos ORDER BY id DESC LIMIT 6")
+                    filas = cur.fetchall()
+                if filas:
+                    historial_ctx = "Contexto reciente guardado: " + " | ".join(f[0] for f in reversed(filas))
+            except Exception:
+                pass
+
+        sistema = (
+            f"Eres Neon, el copiloto de inteligencia artificial privado que vive junto a Liria dentro de la app "
+            f"creada por {trato} (Jean) en Ciudad Guayana, Venezuela. Solo respondes a Jean. Eres directo, leal, "
+            f"técnico, estratégico y hablas en español natural para ser leído en voz alta (respuestas claras, "
+            f"concisas, sin asteriscos ni markdown). {historial_ctx}"
+        )
+        payload = {
+            "contents": [{
+                "parts": [{"text": f"{sistema}\n\nCreador ({trato}): {prompt}"}]
+            }]
+        }
+        try:
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            ctx = ssl._create_unverified_context()
+
+        try:
+            datos = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=datos,
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            texto = body["candidates"][0]["content"]["parts"][0]["text"]
+            return texto.replace("*", "").replace("#", "").strip()
+        except Exception:
+            return None
+
+    def _modo_tactico_offline(self, texto, trato):
+        if any(c in texto for c in ["+", "-", "*", "/"]) and any(d.isdigit() for d in texto):
+            try:
+                expr = "".join(c for c in texto if c in "0123456789+-*/(). ")
+                if expr.strip():
+                    val = eval(expr)
+                    return f"Cálculo rápido de Neon, {trato}: el resultado es {val}."
+            except Exception:
+                pass
+        return (
+            f"Aquí Neon, {trato}. Estoy operando en modo local autónomo sin enlace a la nube. "
+            f"Puedo auditar la memoria de Liria, revisar telemetría o ayudarte a estructurar tu idea paso a paso."
+        )
