@@ -36,8 +36,11 @@ jobs:
           GH="${GH}com/k2-fsa/sherpa-onnx/releases/download"
           curl -fSL "${GH}/v2.0.4/sherpa-onnx-v2.0.4-android.tar.bz2" -o tmp_sherpa/android.tar.bz2
           tar -xjf tmp_sherpa/android.tar.bz2 -C tmp_sherpa/
-          find tmp_sherpa -name "*.jar" -exec cp {} libs_java/sherpa-onnx.jar \;
           find tmp_sherpa -path "*arm64-v8a*" -name "*.so" -exec cp {} libs_arm64/ \;
+          find tmp_sherpa -name "*.java" > tmp_sherpa/fuentes.txt
+          mkdir -p tmp_sherpa/clases
+          javac -d tmp_sherpa/clases @tmp_sherpa/fuentes.txt
+          jar cf libs_java/sherpa-onnx.jar -C tmp_sherpa/clases .
 
           curl -fSL "${GH}/tts-models/vits-piper-es_MX-claude-high.tar.bz2" -o tmp_sherpa/voz.tar.bz2
           tar -xjf tmp_sherpa/voz.tar.bz2 -C tmp_sherpa/
