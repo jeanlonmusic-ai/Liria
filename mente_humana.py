@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# © 2026 Jean — Liria AI (jeanlonmusic-ai)
 import os
 import re
 import json
@@ -33,10 +34,11 @@ class MenteHumanaLiria:
                 if isinstance(data, dict):
                     data.setdefault("recuerdos", [])
                     data.setdefault("notas_cliente", [])
+                    data.setdefault("contactos", {})
                     return data
             except Exception:
                 pass
-        return {"recuerdos": [], "notas_cliente": []}
+        return {"recuerdos": [], "notas_cliente": [], "contactos": {}}
 
     def _guardar_memoria(self):
         try:
@@ -87,8 +89,23 @@ class MenteHumanaLiria:
         if len(self.historial) > 20:
             self.historial = self.historial[-20:]
 
-        # 1. Ejecutar acciones reales del teléfono (apps, BCV, batería, búsquedas)
-        accion = ejecutar_accion_telefono(txt)
+        # 0. Guardar contacto en agenda (solo Creador)
+        m_contacto = re.search(
+            r'(?:guarda|agrega|anota)\s+(?:el\s+)?contacto\s+([a-záéíóúñ\s]+?)\s+(?:con\s+el\s+número|con\s+el\s+numero|número|numero|es)\s+([0-9+\s\-]+)',
+            low
+        )
+        if m_contacto:
+            if not es_creador:
+                return "Solo mi creador puede guardar contactos en mi agenda."
+            nom_c = m_contacto.group(1).strip()
+            num_c = re.sub(r'[^0-9+]', '', m_contacto.group(2))
+            if nom_c and len(num_c) >= 4:
+                self.datos.setdefault("contactos", {})[nom_c] = num_c
+                self._guardar_memoria()
+                return f"Listo {nombre_creador}, guardé a {nom_c.capitalize()} con el número {num_c}."
+
+        # 1. Ejecutar acciones reales del teléfono (alarmas, llamadas, mensajes, apps, BCV, batería)
+        accion = ejecutar_accion_telefono(txt, agenda=self.datos.get("contactos", {}))
         if accion:
             return accion
 
@@ -120,11 +137,11 @@ class MenteHumanaLiria:
             ultimos = ". ".join(recs[-3:])
             return f"Tengo presente lo que me pediste guardar, {nombre_creador}: {ultimos}."
 
-        # 5. Identidad y diferenciación Creador vs Cliente
-        if any(p in low for p in ("quién eres", "quien eres", "qué eres", "que eres", "preséntate", "presentate")):
+        # 5. Identidad y Copyright oficial
+        if any(p in low for p in ("quién eres", "quien eres", "qué eres", "que eres", "preséntate", "presentate", "copyright", "derechos")):
             if es_creador:
-                return f"Soy Liria, tu compañera digital. Tú me diste vida, {nombre_creador}, y estoy aquí para ayudarte en todo lo que necesites."
-            return "Hola, soy Liria, tu asistente virtual. Estoy aquí para atenderte, resolver tus dudas y ayudarte con cualquier cálculo o consulta."
+                return f"Soy Liria AI, tu compañera digital. Fui creada por ti, {nombre_creador}, bajo derechos reservados 2026 Jean — Liria AI."
+            return "Hola, soy Liria AI, asistente virtual creada por Jean (© 2026 Jean — Liria AI). Estoy aquí para atenderte y ayudarte."
 
         if any(p in low for p in ("quién soy", "quien soy", "me conoces")):
             if es_creador:
@@ -176,3 +193,4 @@ class MenteHumanaLiria:
         return f"Entiendo perfectamente lo que me comentas sobre {txt}. Dime qué dato o cálculo necesitas y lo resolvemos ahora mismo."
 
 mente_liria = MenteHumanaLiria()
+
