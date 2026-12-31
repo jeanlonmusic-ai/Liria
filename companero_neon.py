@@ -4,6 +4,7 @@ import os
 import json
 import ssl
 import urllib.request
+import urllib.error
 
 class CompaneroNeon:
     def __init__(self, cerebro=None, acciones=None):
@@ -12,6 +13,7 @@ class CompaneroNeon:
         self.ruta_cfg = self._obtener_ruta_config()
         self.api_key = self._cargar_api_key()
         self.modelo = "gemini-2.5-flash"
+        self.ultimo_error = ""
 
     def _obtener_ruta_config(self):
         try:
@@ -37,8 +39,10 @@ class CompaneroNeon:
             with open(self.ruta_cfg, "w", encoding="utf-8") as f:
                 json.dump({"api_key": clave_limpia}, f)
             self.api_key = clave_limpia
+            self.ultimo_error = ""
             return True
-        except Exception:
+        except Exception as e:
+            self.ultimo_error = str(e)
             return False
 
     def procesar_neon(self, consulta, es_creador=True):
@@ -52,17 +56,17 @@ class CompaneroNeon:
         if low.startswith(("configurar clave ", "clave api ", "api key ")):
             nueva_clave = texto.split(" ", 2)[-1].strip()
             if self.guardar_api_key(nueva_clave):
-                return f"Aquí Neon, {trato}. Clave guardada en el núcleo seguro del teléfono. Ya estoy conectado."
-            return "No pude guardar la clave en el almacenamiento interno."
+                return f"Aquí Neon, {trato}. Clave guardada en el núcleo seguro del teléfono. Ya estoy conectado a Gemini."
+            return f"No pude guardar la clave en el almacenamiento interno: {self.ultimo_error}"
 
         if any(p in low for p in ["quien eres", "quién eres", "presentate", "preséntate"]):
-            estado = "en línea con núcleo Gemini" if self.api_key else "en modo táctico autónomo"
+            estado = "en línea con núcleo Gemini" if self.api_key else "en modo táctico autónomo (sin clave API)"
             return (
                 f"Soy Neon, copiloto técnico y táctico exclusivo de Jean. "
                 f"Actualmente opero {estado}. Dime qué analizamos."
             )
 
-        if any(p in low for p in ["auditoria", "auditoría", "cuantos contactos", "cuántos contactos", "estado memoria"]):
+        if any(p in low for p in ["auditoria", "auditoría", "cuantos contactos", "cuántos contactos", "estado memoria", "audita nucleo", "audita núcleo"]):
             return self._auditar_sistema(trato)
 
         if self.cerebro:
@@ -74,7 +78,6 @@ class CompaneroNeon:
                 return resp_nube
 
         return self._modo_tactico_offline(texto, trato)
-
     def _auditar_sistema(self, trato):
         resumen = [f"Reporte táctico de Neon para {trato}:"]
         if self.cerebro:
@@ -85,12 +88,17 @@ class CompaneroNeon:
                     n_cont = cur.fetchone()[0]
                     cur.execute("SELECT COUNT(*) FROM recuerdos")
                     n_rec = cur.fetchone()[0]
-                resumen.append(f"Liria tiene {n_cont} contactos y {n_rec} recuerdos en su base SQLite.")
+                resumen.append(f"Liria tiene {n_cont} contactos y {n_rec} recuerdos en SQLite.")
             except Exception:
                 resumen.append("Base de memoria SQLite activa.")
         if self.acciones:
             tel = self.acciones.obtener_telemetria()
             resumen.append(f"Hardware al {tel['nivel']}% de batería y {tel['temperatura']} grados.")
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        py_files = sorted([f for f in os.listdir(base_dir) if f.endswith(".py")])
+        resumen.append(f"Módulos activos ({len(py_files)}): {', '.join(py_files)}.")
+        if self.ultimo_error:
+            resumen.append(f"Última alerta de red: {self.ultimo_error}.")
         return " ".join(resumen)
 
     def _consultar_gemini(self, prompt, trato):
@@ -135,11 +143,16 @@ class CompaneroNeon:
                 headers={"Content-Type": "application/json"},
                 method="POST"
             )
-            with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+            with urllib.request.urlopen(req, timeout=12, context=ctx) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
+            self.ultimo_error = ""
             texto = body["candidates"][0]["content"]["parts"][0]["text"]
             return texto.replace("*", "").replace("#", "").strip()
-        except Exception:
+        except urllib.error.HTTPError as e:
+            self.ultimo_error = f"HTTP {e.code}"
+            return None
+        except Exception as e:
+            self.ultimo_error = str(e)
             return None
 
     def _modo_tactico_offline(self, texto, trato):
@@ -151,7 +164,8 @@ class CompaneroNeon:
                     return f"Cálculo rápido de Neon, {trato}: el resultado es {val}."
             except Exception:
                 pass
+        motivo = f" (Alerta de enlace: {self.ultimo_error})" if self.api_key and self.ultimo_error else ""
         return (
-            f"Aquí Neon, {trato}. Estoy operando en modo local autónomo sin enlace a la nube. "
+            f"Aquí Neon, {trato}. Estoy operando en modo local autónomo{motivo}. "
             f"Puedo auditar la memoria de Liria, revisar telemetría o ayudarte a estructurar tu idea paso a paso."
         )
