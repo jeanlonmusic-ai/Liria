@@ -5,7 +5,8 @@ package.name = liriaviva
 package.domain = org.liria.humana
 
 source.dir = .
-source.include_exts = py,png,jpg,kv,json,xml
+source.include_exts = py,png,jpg,kv,json,xml,onnx,txt,data
+source.include_patterns = voz_offline/*,voz_offline/**/*
 
 version = 1.0.0
 
@@ -24,6 +25,9 @@ android.ndk = 25b
 android.accept_sdk_license = True
 android.archs = arm64-v8a
 
+android.add_jars = libs_java/sherpa-onnx.jar
+android.add_libs_arm64_v8a = libs_arm64/*.so
+
 p4a.hook = p4a_hook.py
 android.allow_backup = True
 
@@ -33,4 +37,3 @@ p4a.branch = release-2024.01.21
 
 log_level = 2
 warn_on_root = 1
-
