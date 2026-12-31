@@ -36,6 +36,7 @@ else:
             return func(*args, **kwargs)
         return wrapper
 
+
 def humanizar_texto_para_voz(texto):
     if not texto:
         return ""
@@ -48,6 +49,7 @@ def humanizar_texto_para_voz(texto):
     txt = re.sub(r'\bUSD\b', 'dólares', txt, flags=re.IGNORECASE)
     txt = re.sub(r'\s+', ' ', txt).strip()
     return txt
+
 
 if EN_ANDROID:
     class TTSInitListener(PythonJavaClass):
@@ -163,16 +165,40 @@ class CerebroVocalLiria:
             self.inicializando = True
 
         threading.Thread(target=self._iniciar_motor_neuronal_embebido, daemon=True).start()
-        self._crear_tts_ui()
         return True
+
+    def _buscar_carpeta_voz(self):
+        dir_script = os.path.dirname(os.path.abspath(__file__))
+        candidatas = [
+            os.path.join(dir_script, "voz_offline"),
+            os.path.abspath("voz_offline"),
+        ]
+        try:
+            from android.storage import app_storage_path
+            candidatas.append(os.path.join(app_storage_path(), "app", "voz_offline"))
+            candidatas.append(os.path.join(app_storage_path(), "voz_offline"))
+        except Exception:
+            pass
+        for ruta in candidatas:
+            if os.path.exists(os.path.join(ruta, "model.onnx")):
+                return ruta
+        return None
 
     def _iniciar_motor_neuronal_embebido(self):
         try:
-            base = os.path.abspath("voz_offline")
+            base = self._buscar_carpeta_voz()
+            if not base:
+                self.diagnostico = "Falta carpeta voz_offline/model.onnx en APK"
+                self._crear_tts_ui()
+                return
+
             modelo = os.path.join(base, "model.onnx")
             tokens = os.path.join(base, "tokens.txt")
             data_dir = os.path.join(base, "espeak-ng-data")
-            if not (os.path.exists(modelo) and os.path.exists(tokens)):
+
+            if not os.path.exists(tokens) or not os.path.exists(data_dir):
+                self.diagnostico = "Falta tokens.txt o espeak-ng-data"
+                self._crear_tts_ui()
                 return
 
             OfflineTtsConfig = autoclass('com.k2fsa.sherpa.onnx.OfflineTtsConfig')
@@ -183,14 +209,28 @@ class CerebroVocalLiria:
             vits = OfflineTtsVitsModelConfig(modelo, "", tokens, data_dir, 1.0, 0.667, 0.8)
             model_cfg = OfflineTtsModelConfig(vits, 2, False, "cpu")
             cfg = OfflineTtsConfig(model_cfg, "", 1, 0.15)
-            self.tts_neuronal = OfflineTts(None, cfg)
+
+            try:
+                self.tts_neuronal = OfflineTts(cfg)
+            except Exception:
+                self.tts_neuronal = OfflineTts(None, cfg)
+
             self.listo = True
             self.inicializando = False
-            self.nombre_voz_activa = "Liria Neuronal Offline (Embebida)"
+            self.nombre_voz_activa = "Liria Neuronal Offline"
             self.diagnostico = "Voz Neuronal Offline Activa"
+
+            if self.cola:
+                pendientes = list(self.cola)
+                self.cola.clear()
+                for msg in pendientes:
+                    self.decir(msg, False)
+            elif self.modo_manos_libres:
+                threading.Timer(0.6, self.abrir_oido).start()
         except Exception as e:
-            print(f"[SHERPA_ONNX] Aviso fallback Android TTS: {e}")
             self.tts_neuronal = None
+            self.diagnostico = f"Fallback TTS ({str(e)[:45]})"
+            self._crear_tts_ui()
 
     @run_on_ui_thread
     def _crear_tts_ui(self):
@@ -209,6 +249,8 @@ class CerebroVocalLiria:
 
     def _on_tts_listo(self, status):
         self.inicializando = False
+        if self.tts_neuronal is not None:
+            return
         if status == 0 and self.tts is not None:
             try:
                 for args in [("es", "VE"), ("es", "US"), ("es", "MX"), ("es", "ES"), ("es",)]:
@@ -221,7 +263,7 @@ class CerebroVocalLiria:
                 self.tts.setPitch(self.tono)
                 self.tts.setSpeechRate(self.velocidad)
                 self.listo = True
-                if not self.tts_neuronal:
+                if "Fallback" not in self.diagnostico and "Falta" not in self.diagnostico:
                     self.diagnostico = f"Voz Sistema: {self.nombre_voz_activa}"
 
                 if self.cola:
@@ -232,13 +274,10 @@ class CerebroVocalLiria:
                 elif self.modo_manos_libres:
                     threading.Timer(0.6, self.abrir_oido).start()
             except Exception as e:
-                if not self.tts_neuronal:
-                    self.diagnostico = f"Error config: {e}"
+                self.diagnostico = f"Error config: {e}"
         else:
-            if not self.tts_neuronal:
-                self.listo = False
-                self.diagnostico = f"TTS status={status}"
-
+            self.listo = False
+            self.diagnostico = f"TTS status={status}"
     def _cargar_voces_neuronales(self):
         try:
             conjunto = self.tts.getVoices()
@@ -266,8 +305,7 @@ class CerebroVocalLiria:
                 self.indice_voz = 0
                 nom, obj = self.voces_es[0]
                 self.tts.setVoice(obj)
-                if not self.tts_neuronal:
-                    self.nombre_voz_activa = nom
+                self.nombre_voz_activa = nom
         except Exception:
             pass
 
@@ -284,6 +322,7 @@ class CerebroVocalLiria:
         except Exception:
             pass
         return self.nombre_voz_activa
+
     def configurar_voz(self, tono=None, velocidad=None, manos_libres=None):
         if tono is not None:
             self.tono = max(0.75, min(1.35, float(tono)))
@@ -340,7 +379,6 @@ class CerebroVocalLiria:
 
         self._hablar_ui(limpio, interrumpir)
         return True
-
     def _hablar_neuronal_hilo(self, texto):
         try:
             self._cancelar_habla = False
@@ -364,7 +402,10 @@ class CerebroVocalLiria:
                     val = max(-32767, min(32767, int(s * 32767.0)))
                     pcm.extend(struct.pack('<h', val))
 
-                buf_size = max(AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), len(pcm))
+                buf_size = max(
+                    AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT),
+                    len(pcm)
+                )
                 track = AudioTrack(
                     AudioManager.STREAM_MUSIC,
                     sr,
@@ -385,7 +426,8 @@ class CerebroVocalLiria:
                     pass
                 self.track_activo = None
         except Exception as e:
-            print(f"[SHERPA_PLAY] {e}")
+            self.diagnostico = f"Error audio neuronal: {str(e)[:40]}"
+            self._crear_tts_ui()
             self._hablar_ui(texto, True)
             return
         finally:
