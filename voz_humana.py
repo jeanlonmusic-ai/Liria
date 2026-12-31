@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
+# © 2026 Jean — Liria AI (jeanlonmusic-ai)
 import os
 import re
 import time
+import struct
 import threading
 from kivy.utils import platform
 
@@ -23,6 +25,8 @@ if EN_ANDROID:
         RecognizerIntent = autoclass('android.speech.RecognizerIntent')
         Locale = autoclass('java.util.Locale')
         AudioManager = autoclass('android.media.AudioManager')
+        AudioTrack = autoclass('android.media.AudioTrack')
+        AudioFormat = autoclass('android.media.AudioFormat')
     except Exception as e:
         print(f"[VOZ_HUMANA] Error cargando Java: {e}")
         EN_ANDROID = False
@@ -106,6 +110,8 @@ if EN_ANDROID:
 class CerebroVocalLiria:
     def __init__(self):
         self.tts = None
+        self.tts_neuronal = None
+        self.track_activo = None
         self.listo = False
         self.inicializando = False
         self.hablando = False
@@ -113,10 +119,10 @@ class CerebroVocalLiria:
         self.modo_manos_libres = True
         self.tono = 1.03
         self.velocidad = 0.98
-        self.diagnostico = "Iniciando..."
+        self.diagnostico = "Iniciando voz neuronal..."
         self.voces_es = []
         self.indice_voz = 0
-        self.nombre_voz_activa = "Predeterminada"
+        self.nombre_voz_activa = "Liria Neuronal Offline"
         self.ultima_frase_dicha = ""
         self.marca_fin_habla = 0.0
         self.cola = []
@@ -126,6 +132,7 @@ class CerebroVocalLiria:
         self.recognizer = None
         self._timer_fin = None
         self._timer_oido = None
+        self._cancelar_habla = False
         self._lock = threading.Lock()
 
     def solicitar_permisos(self):
@@ -149,14 +156,41 @@ class CerebroVocalLiria:
             return False
         self.solicitar_permisos()
         with self._lock:
-            if self.listo and self.tts is not None:
+            if self.listo:
                 return True
             if self.inicializando:
                 return True
             self.inicializando = True
-            self.diagnostico = "Conectando TTS..."
+
+        threading.Thread(target=self._iniciar_motor_neuronal_embebido, daemon=True).start()
         self._crear_tts_ui()
         return True
+
+    def _iniciar_motor_neuronal_embebido(self):
+        try:
+            base = os.path.abspath("voz_offline")
+            modelo = os.path.join(base, "model.onnx")
+            tokens = os.path.join(base, "tokens.txt")
+            data_dir = os.path.join(base, "espeak-ng-data")
+            if not (os.path.exists(modelo) and os.path.exists(tokens)):
+                return
+
+            OfflineTtsConfig = autoclass('com.k2fsa.sherpa.onnx.OfflineTtsConfig')
+            OfflineTtsModelConfig = autoclass('com.k2fsa.sherpa.onnx.OfflineTtsModelConfig')
+            OfflineTtsVitsModelConfig = autoclass('com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig')
+            OfflineTts = autoclass('com.k2fsa.sherpa.onnx.OfflineTts')
+
+            vits = OfflineTtsVitsModelConfig(modelo, "", tokens, data_dir, 1.0, 0.667, 0.8)
+            model_cfg = OfflineTtsModelConfig(vits, 2, False, "cpu")
+            cfg = OfflineTtsConfig(model_cfg, "", 1, 0.15)
+            self.tts_neuronal = OfflineTts(None, cfg)
+            self.listo = True
+            self.inicializando = False
+            self.nombre_voz_activa = "Liria Neuronal Offline (Embebida)"
+            self.diagnostico = "Voz Neuronal Offline Activa"
+        except Exception as e:
+            print(f"[SHERPA_ONNX] Aviso fallback Android TTS: {e}")
+            self.tts_neuronal = None
 
     @run_on_ui_thread
     def _crear_tts_ui(self):
@@ -170,13 +204,14 @@ class CerebroVocalLiria:
             self.tts = TextToSpeech(ctx, self._init_listener)
         except Exception as e:
             self.inicializando = False
-            self.diagnostico = f"Error TTS: {e}"
+            if not self.tts_neuronal:
+                self.diagnostico = f"Error TTS: {e}"
 
     def _on_tts_listo(self, status):
         self.inicializando = False
         if status == 0 and self.tts is not None:
             try:
-                for args in [("es", "US"), ("es", "MX"), ("es", "ES"), ("es", "VE"), ("es",)]:
+                for args in [("es", "VE"), ("es", "US"), ("es", "MX"), ("es", "ES"), ("es",)]:
                     if self.tts.setLanguage(Locale(*args)) >= 0:
                         break
                 else:
@@ -186,20 +221,23 @@ class CerebroVocalLiria:
                 self.tts.setPitch(self.tono)
                 self.tts.setSpeechRate(self.velocidad)
                 self.listo = True
-                self.diagnostico = f"Voz HD: {self.nombre_voz_activa}"
+                if not self.tts_neuronal:
+                    self.diagnostico = f"Voz Sistema: {self.nombre_voz_activa}"
 
                 if self.cola:
                     pendientes = list(self.cola)
                     self.cola.clear()
                     for msg in pendientes:
-                        self._hablar_ui(msg, False)
+                        self.decir(msg, False)
                 elif self.modo_manos_libres:
                     threading.Timer(0.6, self.abrir_oido).start()
             except Exception as e:
-                self.diagnostico = f"Error config: {e}"
+                if not self.tts_neuronal:
+                    self.diagnostico = f"Error config: {e}"
         else:
-            self.listo = False
-            self.diagnostico = f"TTS status={status}"
+            if not self.tts_neuronal:
+                self.listo = False
+                self.diagnostico = f"TTS status={status}"
 
     def _cargar_voces_neuronales(self):
         try:
@@ -213,6 +251,8 @@ class CerebroVocalLiria:
                 if loc.startswith("es"):
                     puntaje = 0
                     low_n = nombre.lower()
+                    if "ve" in loc:
+                        puntaje += 60
                     if "network" in low_n or "neural" in low_n:
                         puntaje += 50
                     if any(k in low_n for k in ("sfb", "eef", "esf", "female", "mujer")):
@@ -226,7 +266,8 @@ class CerebroVocalLiria:
                 self.indice_voz = 0
                 nom, obj = self.voces_es[0]
                 self.tts.setVoice(obj)
-                self.nombre_voz_activa = nom
+                if not self.tts_neuronal:
+                    self.nombre_voz_activa = nom
         except Exception:
             pass
 
@@ -239,11 +280,10 @@ class CerebroVocalLiria:
             nom, obj = self.voces_es[self.indice_voz]
             self.tts.setVoice(obj)
             self.nombre_voz_activa = nom
-            self.diagnostico = f"Voz HD ({self.indice_voz+1}/{len(self.voces_es)}): {nom}"
+            self.diagnostico = f"Voz ({self.indice_voz+1}/{len(self.voces_es)}): {nom}"
         except Exception:
             pass
         return self.nombre_voz_activa
-
     def configurar_voz(self, tono=None, velocidad=None, manos_libres=None):
         if tono is not None:
             self.tono = max(0.75, min(1.35, float(tono)))
@@ -275,6 +315,7 @@ class CerebroVocalLiria:
                     audio_mgr.setStreamVolume(AudioManager.STREAM_MUSIC, max(1, int(vmax * 0.85)), 0)
         except Exception:
             pass
+
     def decir(self, texto, interrumpir=True):
         limpio = humanizar_texto_para_voz(texto)
         if not limpio:
@@ -285,6 +326,11 @@ class CerebroVocalLiria:
         self.cerrar_oido()
         self.subir_volumen_si_bajo()
 
+        if self.tts_neuronal is not None:
+            self._cancelar_habla = True
+            threading.Thread(target=self._hablar_neuronal_hilo, args=(limpio,), daemon=True).start()
+            return True
+
         if not self.listo or self.tts is None:
             if interrumpir:
                 self.cola.clear()
@@ -294,6 +340,61 @@ class CerebroVocalLiria:
 
         self._hablar_ui(limpio, interrumpir)
         return True
+
+    def _hablar_neuronal_hilo(self, texto):
+        try:
+            self._cancelar_habla = False
+            self.ultima_frase_dicha = texto.lower()
+            self.hablando = True
+            if self.cb_estado:
+                self.cb_estado("hablando")
+
+            oraciones = [o.strip() for o in re.split(r'(?<=[.!?])\s+', texto) if o.strip()]
+            sr = int(self.tts_neuronal.sampleRate())
+
+            for idx, frase in enumerate(oraciones):
+                if self._cancelar_habla:
+                    break
+                audio = self.tts_neuronal.generate(frase, 0, float(self.velocidad))
+                muestras = audio.getSamples()
+                if not muestras:
+                    continue
+                pcm = bytearray()
+                for s in muestras:
+                    val = max(-32767, min(32767, int(s * 32767.0)))
+                    pcm.extend(struct.pack('<h', val))
+
+                buf_size = max(AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), len(pcm))
+                track = AudioTrack(
+                    AudioManager.STREAM_MUSIC,
+                    sr,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    buf_size,
+                    AudioTrack.MODE_STATIC
+                )
+                self.track_activo = track
+                track.write(bytes(pcm), 0, len(pcm))
+                track.play()
+                dur = len(muestras) / float(sr)
+                time.sleep(dur + (0.28 if idx < len(oraciones) - 1 else 0.05))
+                try:
+                    track.stop()
+                    track.release()
+                except Exception:
+                    pass
+                self.track_activo = None
+        except Exception as e:
+            print(f"[SHERPA_PLAY] {e}")
+            self._hablar_ui(texto, True)
+            return
+        finally:
+            self.hablando = False
+            self.marca_fin_habla = time.time()
+            if self.cb_estado:
+                self.cb_estado("reposo")
+            if self.modo_manos_libres and not self._cancelar_habla:
+                threading.Timer(0.55, self.abrir_oido).start()
 
     @run_on_ui_thread
     def _hablar_ui(self, texto, interrumpir):
@@ -417,9 +518,12 @@ class CerebroVocalLiria:
     @run_on_ui_thread
     def silenciar_todo(self):
         self.modo_manos_libres = False
+        self._cancelar_habla = True
         self.cola.clear()
         self.cerrar_oido()
         try:
+            if self.track_activo is not None:
+                self.track_activo.stop()
             if self.tts is not None:
                 self.tts.stop()
         except Exception:
