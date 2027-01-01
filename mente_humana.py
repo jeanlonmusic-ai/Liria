@@ -87,6 +87,8 @@ class MenteHumana:
         respuesta = self._enrutar_intencion(texto, norm)
         nota_proactiva = self._iniciativa_proactiva()
         return respuesta + nota_proactiva
+
+
     def _manejar_estado_pendiente(self, texto, norm):
         estado = self.cerebro.estado_pendiente
         datos = self.cerebro.datos_pendientes
@@ -173,6 +175,8 @@ class MenteHumana:
                 f"Reporte del sistema, {trato}: batería al {tel['nivel']}%, {estado_carga}, "
                 f"núcleo a {tel['temperatura']} grados.{alerta}"
             )
+
+
         if "volumen" in norm:
             nums = re.findall(r"\d{1,3}", norm)
             if nums:
@@ -267,6 +271,17 @@ class MenteHumana:
 
         return f"No pude conectar con el BCV en este momento, {trato}. Revisa tu conexión."
 
+    def _requiere_cerebro_nube(self, texto, norm):
+        if len(norm.split()) < 4:
+            return False
+        disparadores = (
+            "explica", "explícame", "que significa", "qué significa",
+            "como funciona", "cómo funciona", "por que", "por qué",
+            "dime sobre", "cuentame", "cuéntame", "ayudame a", "ayúdame a",
+            "resumen de", "diferencia entre", "consejo para", "ideas para",
+        )
+        return "?" in texto or any(d in norm for d in disparadores)
+
     def _conversacion_natural(self, texto, norm, trato):
         emocion = self._detectar_emocion(norm)
 
@@ -275,6 +290,11 @@ class MenteHumana:
 
         recuerdo = self.cerebro.recordar_relevante(texto)
         self.cerebro.guardar_recuerdo(texto, tipo="charla", emocion=emocion)
+
+        if self._requiere_cerebro_nube(texto, norm):
+            resp_hibrida = self.neon.responder_como_liria(texto, trato=trato)
+            if resp_hibrida:
+                return resp_hibrida
 
         if emocion == "cansado":
             return f"Tómalo con calma, {trato}. Si quieres descansa un poco y yo me encargo de lo que necesites."
