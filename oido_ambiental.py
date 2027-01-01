@@ -57,7 +57,6 @@ class OidoAmbientalLiria:
                 self._cb_evento(tipo, descripcion)
             except Exception:
                 pass
-
     def analizar_bloque(self, muestras):
         n = len(muestras)
         if n < 256:
@@ -92,61 +91,48 @@ class OidoAmbientalLiria:
         zcr = cruces_cero / float(n)
         rugosidad = cambios_pendiente / float(n)
 
-        # 1. Explosión / Fosforito / Cohete: pico súbito y muy alto
         if pico >= 0.65 and crest_factor >= 5.2 and zcr < 0.35:
             self._racha_musica = 0
-            self._registrar_evento(
-                "explosion",
-                "Escuché una explosión de fosforito o pirotecnia afuera.",
-                pico,
-            )
+            self._registrar_evento("explosion", "Escuché una explosión de fosforito o pirotecnia afuera.", pico)
             return "explosion"
 
-        # 2. Ladrido de perro: golpe seco en frecuencias medias
         if 0.22 <= pico < 0.75 and 3.0 <= crest_factor < 5.5 and 0.08 <= zcr <= 0.28:
-            self._registrar_evento(
-                "ladrido",
-                "Hay un perro ladrando cerca.",
-                pico,
-            )
+            self._registrar_evento("ladrido", "Hay un perro ladrando cerca.", pico)
             return "ladrido"
 
-        # 3. Música: energía sostenida con baja rugosidad (tonal)
         if rms >= 0.045 and 1.8 <= crest_factor <= 4.6 and rugosidad < 0.38:
             self._racha_musica += 1
             if self._racha_musica >= 4:
-                self._registrar_evento(
-                    "musica",
-                    "Se escucha música sonando en el ambiente.",
-                    rms,
-                )
+                self._registrar_evento("musica", "Se escucha música sonando en el ambiente.", rms)
                 return "musica"
         else:
             self._racha_musica = max(0, self._racha_musica - 1)
 
-        # 4. Carro / Motor o Corneta
         if rms >= 0.06 and crest_factor < 3.0:
             if zcr < 0.09:
-                self._registrar_evento(
-                    "carro",
-                    "Se escucha el motor de un carro pasando.",
-                    rms,
-                )
+                self._registrar_evento("carro", "Se escucha el motor de un carro pasando.", rms)
                 return "carro"
             if zcr >= 0.28 and pico >= 0.25:
-                self._registrar_evento(
-                    "corneta",
-                    "Escuché la corneta de un vehículo.",
-                    pico,
-                )
+                self._registrar_evento("corneta", "Escuché la corneta de un vehículo.", pico)
                 return "corneta"
 
         return None
 
+    def _liberar_recorder(self, recorder):
+        if recorder is not None:
+            try:
+                recorder.stop()
+            except Exception:
+                pass
+            try:
+                recorder.release()
+            except Exception:
+                pass
+
     def _bucle_escucha(self):
         if not _ANDROID_AUDIO:
             return
-        time.sleep(2.5)
+        time.sleep(3.0)
         recorder = None
         try:
             AudioRecord = autoclass("android.media.AudioRecord")
@@ -158,25 +144,25 @@ class OidoAmbientalLiria:
             codif = AudioFormat.ENCODING_PCM_16BIT
             min_buf = AudioRecord.getMinBufferSize(self.sample_rate, canal, codif)
             buf_size = max(int(min_buf) * 2, 4096)
-
-            recorder = AudioRecord(
-                AudioSource.MIC,
-                self.sample_rate,
-                canal,
-                codif,
-                buf_size,
-            )
-            if recorder.getState() != AudioRecord.STATE_INITIALIZED:
-                return
-
-            recorder.startRecording()
             chunk_bytes = 4096
             buf = ByteBuffer.allocateDirect(chunk_bytes)
 
             while self.activo:
                 if self.pausado:
-                    time.sleep(0.25)
+                    if recorder is not None:
+                        self._liberar_recorder(recorder)
+                        recorder = None
+                    time.sleep(0.35)
                     continue
+
+                if recorder is None:
+                    recorder = AudioRecord(AudioSource.MIC, self.sample_rate, canal, codif, buf_size)
+                    if recorder.getState() != AudioRecord.STATE_INITIALIZED:
+                        recorder = None
+                        time.sleep(1.0)
+                        continue
+                    recorder.startRecording()
+
                 buf.clear()
                 leidos = recorder.read(buf, chunk_bytes)
                 if leidos and leidos > 0:
@@ -189,16 +175,11 @@ class OidoAmbientalLiria:
                         enteros = struct.unpack(f"<{n_muestras}h", bytes(raw[:n_muestras * 2]))
                         muestras = [v / 32768.0 for v in enteros]
                         self.analizar_bloque(muestras)
-                time.sleep(0.05)
+                time.sleep(0.06)
         except Exception:
             pass
         finally:
-            if recorder is not None:
-                try:
-                    recorder.stop()
-                    recorder.release()
-                except Exception:
-                    pass
+            self._liberar_recorder(recorder)
 
     def resumen_entorno(self):
         ahora = time.time()
