@@ -31,7 +31,6 @@ jobs:
 
       - name: Descargar Voz Neuronal Offline (Sherpa-ONNX + Modelo Femenino)
         run: |
-          shopt -s nullglob
           mkdir -p libs_java libs_arm64 voz_offline tmp_sherpa
           GH="https://github."
           GH="${GH}com/k2-fsa/sherpa-onnx"
@@ -43,13 +42,16 @@ jobs:
           curl -fSL "${GH}/archive/refs/tags/v2.0.4.tar.gz" -o tmp_sherpa/src.tar.gz
           tar -xzf tmp_sherpa/src.tar.gz -C tmp_sherpa/
 
-          TTS_FILE=$(find tmp_sherpa -path "*com/k2fsa/sherpa/onnx*" -iname "*tts*" \( -name "*.kt" -o -name "*.java" \) | grep -v "examples" | grep -v "test" | head -n 1)
+          TTS_FILE=$(find tmp_sherpa -path "*com/k2fsa/sherpa/onnx/Tts.kt" | head -n 1)
+          if [ -z "$TTS_FILE" ]; then
+            TTS_FILE=$(find tmp_sherpa -path "*com/k2fsa/sherpa/onnx/*.kt" ! -path "*/engine/*" ! -path "*/ui/*" | head -n 1)
+          fi
           echo "Archivo TTS hallado: $TTS_FILE"
           API_DIR=$(dirname "$TTS_FILE")
-          ls -la "$API_DIR"
+          ls -la "$API_DIR"/*.kt
 
           ANDROID_JAR=$(find /usr/local/lib/android/sdk/platforms -name "android.jar" | sort -V | tail -n 1)
-          kotlinc "$API_DIR"/* -cp "$ANDROID_JAR" -include-runtime -d libs_java/sherpa-onnx.jar
+          kotlinc "$API_DIR"/*.kt -cp "$ANDROID_JAR" -include-runtime -d libs_java/sherpa-onnx.jar
 
           jar tf libs_java/sherpa-onnx.jar | grep -i tts
           ls -lh libs_java/sherpa-onnx.jar libs_arm64/
