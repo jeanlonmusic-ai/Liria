@@ -11,6 +11,8 @@ PAQUETES_CONOCIDOS = {
     "navegador": ["com.android.chrome"],
     "whatsapp": ["com.whatsapp", "com.whatsapp.w4b"],
     "wasap": ["com.whatsapp", "com.whatsapp.w4b"],
+    "mensajes": ["com.google.android.apps.messaging", "com.android.mms"],
+    "sms": ["com.google.android.apps.messaging", "com.android.mms"],
     "instagram": ["com.instagram.android"],
     "tiktok": ["com.zhiliaoapp.musically", "com.ss.android.ugc.trill"],
     "tik tok": ["com.zhiliaoapp.musically", "com.ss.android.ugc.trill"],
@@ -97,7 +99,6 @@ class AccionesTelefono:
             return True, f"Volumen ajustado exactamente al {pct}%."
         except Exception as e:
             return False, f"No pude cambiar el volumen: {e}"
-
     def enviar_whatsapp(self, telefono, mensaje):
         num = self.formatear_telefono_ve(telefono).replace("+", "")
         texto_cod = urllib.parse.quote(mensaje)
@@ -108,10 +109,42 @@ class AccionesTelefono:
             act = self._actividad()
             intent = self.Intent(self.Intent.ACTION_VIEW)
             intent.setData(self.Uri.parse(url))
+            intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
             act.startActivity(intent)
             return True, "Abriendo WhatsApp con el mensaje redactado."
         except Exception as e:
             return False, f"Error abriendo WhatsApp: {e}"
+
+    def enviar_sms(self, telefono, mensaje):
+        num = self.formatear_telefono_ve(telefono)
+        if not self.es_android:
+            return True, f"SMS listo para {num}: {mensaje}"
+        try:
+            act = self._actividad()
+            intent = self.Intent(self.Intent.ACTION_SENDTO)
+            intent.setData(self.Uri.parse(f"smsto:{num}"))
+            intent.putExtra("sms_body", str(mensaje))
+            intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
+            act.startActivity(intent)
+            return True, "Abriendo Mensajes SMS con el texto listo."
+        except Exception as e:
+            return False, f"Error abriendo Mensajes SMS: {e}"
+
+    def buscar_en_google(self, consulta, en_youtube=False):
+        q = urllib.parse.quote(consulta.strip())
+        base = "https://youtube.com" if en_youtube else "https://google.com"
+        url = base + q
+        if not self.es_android:
+            return True, f"Buscando {consulta}."
+        try:
+            act = self._actividad()
+            intent = self.Intent(self.Intent.ACTION_VIEW, self.Uri.parse(url))
+            intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
+            act.startActivity(intent)
+            sitio = "YouTube" if en_youtube else "Google"
+            return True, f"Buscando {consulta} en {sitio}."
+        except Exception as e:
+            return False, f"No pude abrir la búsqueda: {e}"
 
     def hacer_llamada(self, telefono):
         num = self.formatear_telefono_ve(telefono)
@@ -121,6 +154,7 @@ class AccionesTelefono:
             act = self._actividad()
             intent = self.Intent(self.Intent.ACTION_CALL)
             intent.setData(self.Uri.parse(f"tel:{num}"))
+            intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
             act.startActivity(intent)
             return True, f"Iniciando llamada a {num}."
         except Exception:
@@ -128,6 +162,7 @@ class AccionesTelefono:
                 act = self._actividad()
                 intent = self.Intent(self.Intent.ACTION_DIAL)
                 intent.setData(self.Uri.parse(f"tel:{num}"))
+                intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
                 act.startActivity(intent)
                 return True, f"Abriendo marcador con {num}."
             except Exception as e:
@@ -143,6 +178,7 @@ class AccionesTelefono:
             intent.putExtra(self.AlarmClock.EXTRA_MINUTES, int(minuto))
             intent.putExtra(self.AlarmClock.EXTRA_MESSAGE, str(etiqueta))
             intent.putExtra(self.AlarmClock.EXTRA_SKIP_UI, True)
+            intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
             act.startActivity(intent)
             return True, f"Alarma activada para las {hora:02d}:{minuto:02d}."
         except Exception as e:
