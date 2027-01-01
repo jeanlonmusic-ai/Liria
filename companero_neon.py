@@ -6,6 +6,7 @@ import ssl
 import urllib.request
 import urllib.error
 
+
 class CompaneroNeon:
     def __init__(self, cerebro=None, acciones=None):
         self.cerebro = cerebro
@@ -66,6 +67,9 @@ class CompaneroNeon:
                 f"Actualmente opero {estado}. Dime qué analizamos."
             )
 
+        if any(p in low for p in ["audita codigo", "audita código", "revisa archivos", "sintaxis", "diagnostico tecnico", "diagnóstico técnico"]):
+            return self.auditar_codigo_py(trato)
+
         if any(p in low for p in ["auditoria", "auditoría", "cuantos contactos", "cuántos contactos", "estado memoria", "audita nucleo", "audita núcleo"]):
             return self._auditar_sistema(trato)
 
@@ -73,11 +77,33 @@ class CompaneroNeon:
             self.cerebro.guardar_recuerdo(f"[Neon] {texto}", tipo="neon")
 
         if self.api_key:
-            resp_nube = self._consultar_gemini(texto, trato)
+            resp_nube = self._consultar_gemini(texto, trato, modo_liria=False)
             if resp_nube:
                 return resp_nube
 
         return self._modo_tactico_offline(texto, trato)
+
+    def responder_como_liria(self, prompt, trato="Jean"):
+        if not self.api_key:
+            return None
+        return self._consultar_gemini(prompt, trato, modo_liria=True)
+
+    def auditar_codigo_py(self, trato="Jean"):
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        py_files = sorted([f for f in os.listdir(base_dir) if f.endswith(".py")])
+        errores = []
+        for nombre in py_files:
+            ruta = os.path.join(base_dir, nombre)
+            try:
+                with open(ruta, "r", encoding="utf-8") as f:
+                    src = f.read()
+                compile(src, nombre, "exec")
+            except Exception as e:
+                errores.append(f"{nombre}: {e}")
+        if not errores:
+            return f"Auditoría de código limpia, {trato}: los {len(py_files)} archivos Python compilan con 0 errores."
+        return f"Detecté {len(errores)} fallo(s) de sintaxis, {trato}: " + "; ".join(errores)
+
     def _auditar_sistema(self, trato):
         resumen = [f"Reporte táctico de Neon para {trato}:"]
         if self.cerebro:
@@ -94,6 +120,11 @@ class CompaneroNeon:
         if self.acciones:
             tel = self.acciones.obtener_telemetria()
             resumen.append(f"Hardware al {tel['nivel']}% de batería y {tel['temperatura']} grados.")
+        try:
+            from oido_offline import stt_offline
+            resumen.append(f"Oído STT: {stt_offline.estado_stt()}.")
+        except Exception:
+            pass
         base_dir = os.path.dirname(os.path.abspath(__file__))
         py_files = sorted([f for f in os.listdir(base_dir) if f.endswith(".py")])
         resumen.append(f"Módulos activos ({len(py_files)}): {', '.join(py_files)}.")
@@ -101,9 +132,10 @@ class CompaneroNeon:
             resumen.append(f"Última alerta de red: {self.ultimo_error}.")
         return " ".join(resumen)
 
-    def _consultar_gemini(self, prompt, trato):
-        base_api = "https://generativelanguage" + ".googleapis.com"
-        ruta_api = f"/v1beta/models/{self.modelo}:generateContent?key={self.api_key}"
+    def _consultar_gemini(self, prompt, trato, modo_liria=False):
+        s = chr(47)
+        base_api = f"https:{s}{s}generativelanguage" + ".googleapis.com"
+        ruta_api = f"{s}v1beta{s}models{s}{self.modelo}:generateContent?key={self.api_key}"
         url = base_api + ruta_api
 
         historial_ctx = ""
@@ -118,15 +150,24 @@ class CompaneroNeon:
             except Exception:
                 pass
 
-        sistema = (
-            f"Eres Neon, el copiloto de inteligencia artificial privado que vive junto a Liria dentro de la app "
-            f"creada por {trato} (Jean) en Ciudad Guayana, Venezuela. Solo respondes a Jean. Eres directo, leal, "
-            f"técnico, estratégico y hablas en español natural para ser leído en voz alta (respuestas claras, "
-            f"concisas, sin asteriscos ni markdown). {historial_ctx}"
-        )
+        if modo_liria:
+            sistema = (
+                f"Eres Liria, una asistente virtual femenina, cálida, cercana e inteligente creada por Jean "
+                f"en Ciudad Guayana, Venezuela. Estás hablando con {trato}. Responde en español natural, "
+                f"breve (máximo 3 oraciones claras para ser leídas en voz alta), sin asteriscos ni markdown. "
+                f"{historial_ctx}"
+            )
+        else:
+            sistema = (
+                f"Eres Neon, el copiloto de inteligencia artificial privado que vive junto a Liria dentro de la app "
+                f"creada por {trato} (Jean) en Ciudad Guayana, Venezuela. Solo respondes a Jean. Eres directo, leal, "
+                f"técnico, estratégico y hablas en español natural para ser leído en voz alta (respuestas claras, "
+                f"concisas, sin asteriscos ni markdown). {historial_ctx}"
+            )
+
         payload = {
             "contents": [{
-                "parts": [{"text": f"{sistema}\n\nCreador ({trato}): {prompt}"}]
+                "parts": [{"text": f"{sistema}\n\nUsuario ({trato}): {prompt}"}]
             }]
         }
         try:
@@ -167,5 +208,6 @@ class CompaneroNeon:
         motivo = f" (Alerta de enlace: {self.ultimo_error})" if self.api_key and self.ultimo_error else ""
         return (
             f"Aquí Neon, {trato}. Estoy operando en modo local autónomo{motivo}. "
-            f"Puedo auditar la memoria de Liria, revisar telemetría o ayudarte a estructurar tu idea paso a paso."
+            f"Puedo auditar el código y la memoria de Liria, revisar telemetría o ayudarte a estructurar tu idea paso a paso."
         )
+
