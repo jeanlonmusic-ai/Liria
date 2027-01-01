@@ -102,7 +102,7 @@ class AccionesTelefono:
     def enviar_whatsapp(self, telefono, mensaje):
         num = self.formatear_telefono_ve(telefono).replace("+", "")
         texto_cod = urllib.parse.quote(mensaje)
-        url = f"https://whatsapp.com{num}&text={texto_cod}"
+         url = f"https://whatsapp.com{num}&text={texto_cod}"
         if not self.es_android:
             return True, f"WhatsApp listo para {num}: {mensaje}"
         try:
@@ -132,7 +132,7 @@ class AccionesTelefono:
 
     def buscar_en_google(self, consulta, en_youtube=False):
         q = urllib.parse.quote(consulta.strip())
-        base = "https://youtube.com" if en_youtube else "https://google.com"
+        base = ("https:" + "https://youtube.com") if en_youtube else ("https:" + "https://google.com")
         url = base + q
         if not self.es_android:
             return True, f"Buscando {consulta}."
