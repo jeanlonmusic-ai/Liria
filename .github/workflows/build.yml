@@ -41,7 +41,7 @@ jobs:
 
           curl -fSL "${GH}/archive/refs/tags/v2.0.4.tar.gz" -o tmp_sherpa/src.tar.gz
           tar -xzf tmp_sherpa/src.tar.gz -C tmp_sherpa/
-          find tmp_sherpa -path "*com/k2fsa/sherpa/onnx*" \( -name "*.kt" -o -name "*.java" \) > tmp_sherpa/fuentes.txt
+          find tmp_sherpa -path "*/sherpa-onnx/kotlin-api/src/main/java/com/k2fsa/sherpa/onnx/*.kt" > tmp_sherpa/fuentes.txt
           cat tmp_sherpa/fuentes.txt
 
           ANDROID_JAR=$(find /usr/local/lib/android/sdk/platforms -name "android.jar" | sort -V | tail -n 1)
