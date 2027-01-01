@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 # © 2026 Jean — Liria AI | Todos los derechos reservados.
+import math
 import time
 import struct
 import threading
-import numpy as np
 
 try:
     from jnius import autoclass
@@ -58,34 +58,42 @@ class OidoAmbientalLiria:
             except Exception:
                 pass
 
-    def analizar_bloque(self, muestras_np):
-        if muestras_np.size < 512:
+    def analizar_bloque(self, muestras):
+        n = len(muestras)
+        if n < 256:
             return None
 
-        rms = float(np.sqrt(np.mean(muestras_np ** 2)))
-        pico = float(np.max(np.abs(muestras_np)))
+        suma_sq = 0.0
+        pico = 0.0
+        cruces_cero = 0
+        anterior = muestras[0]
+        cambios_pendiente = 0
+        diff_ant = 0.0
+
+        for x in muestras:
+            ax = abs(x)
+            if ax > pico:
+                pico = ax
+            suma_sq += x * x
+            if (x >= 0.0 and anterior < 0.0) or (x < 0.0 and anterior >= 0.0):
+                cruces_cero += 1
+            diff = x - anterior
+            if (diff >= 0.0 and diff_ant < 0.0) or (diff < 0.0 and diff_ant >= 0.0):
+                cambios_pendiente += 1
+            diff_ant = diff
+            anterior = x
+
+        rms = math.sqrt(suma_sq / n)
         if rms < 0.025 and pico < 0.18:
             self._racha_musica = max(0, self._racha_musica - 1)
             return None
 
         crest_factor = pico / (rms + 1e-6)
-
-        ventana = muestras_np * np.hanning(muestras_np.size)
-        espectro = np.abs(np.fft.rfft(ventana))
-        freqs = np.fft.rfftfreq(muestras_np.size, d=1.0 / self.sample_rate)
-
-        total_e = float(np.sum(espectro)) + 1e-6
-        e_sub = float(np.sum(espectro[(freqs >= 40) & (freqs < 160)])) / total_e
-        e_grave = float(np.sum(espectro[(freqs >= 50) & (freqs < 400)])) / total_e
-        e_media = float(np.sum(espectro[(freqs >= 400) & (freqs < 2200)])) / total_e
-        e_aguda = float(np.sum(espectro[(freqs >= 2200) & (freqs <= 6000)])) / total_e
-
-        # Planitud espectral (baja = tonos armónicos/música; alta = ruido plano)
-        esp_pos = espectro[(freqs >= 80) & (freqs <= 5000)] + 1e-9
-        planitud = float(np.exp(np.mean(np.log(esp_pos))) / np.mean(esp_pos))
+        zcr = cruces_cero / float(n)
+        rugosidad = cambios_pendiente / float(n)
 
         # 1. Explosión / Fosforito / Cohete: pico súbito y muy alto
-        if pico >= 0.65 and crest_factor >= 5.2 and (e_grave + e_media) >= 0.65:
+        if pico >= 0.65 and crest_factor >= 5.2 and zcr < 0.35:
             self._racha_musica = 0
             self._registrar_evento(
                 "explosion",
@@ -94,8 +102,8 @@ class OidoAmbientalLiria:
             )
             return "explosion"
 
-        # 2. Ladrido de perro: energía concentrada en banda media con golpe seco
-        if 0.22 <= pico < 0.75 and 3.0 <= crest_factor < 5.5 and e_media >= 0.58 and e_grave < 0.35:
+        # 2. Ladrido de perro: golpe seco en frecuencias medias
+        if 0.22 <= pico < 0.75 and 3.0 <= crest_factor < 5.5 and 0.08 <= zcr <= 0.28:
             self._registrar_evento(
                 "ladrido",
                 "Hay un perro ladrando cerca.",
@@ -103,8 +111,8 @@ class OidoAmbientalLiria:
             )
             return "ladrido"
 
-        # 3. Música: bajos presentes + armonía tonal (planitud baja) sostenida varios bloques
-        if rms >= 0.045 and 1.8 <= crest_factor <= 4.6 and planitud < 0.32 and e_sub >= 0.14 and e_media >= 0.22:
+        # 3. Música: energía sostenida con baja rugosidad (tonal)
+        if rms >= 0.045 and 1.8 <= crest_factor <= 4.6 and rugosidad < 0.38:
             self._racha_musica += 1
             if self._racha_musica >= 4:
                 self._registrar_evento(
@@ -118,14 +126,14 @@ class OidoAmbientalLiria:
 
         # 4. Carro / Motor o Corneta
         if rms >= 0.06 and crest_factor < 3.0:
-            if e_grave >= 0.62 and planitud >= 0.32:
+            if zcr < 0.09:
                 self._registrar_evento(
                     "carro",
                     "Se escucha el motor de un carro pasando.",
                     rms,
                 )
                 return "carro"
-            if e_aguda >= 0.55 and pico >= 0.25:
+            if zcr >= 0.28 and pico >= 0.25:
                 self._registrar_evento(
                     "corneta",
                     "Escuché la corneta de un vehículo.",
@@ -134,9 +142,11 @@ class OidoAmbientalLiria:
                 return "corneta"
 
         return None
+
     def _bucle_escucha(self):
         if not _ANDROID_AUDIO:
             return
+        time.sleep(2.5)
         recorder = None
         try:
             AudioRecord = autoclass("android.media.AudioRecord")
@@ -175,10 +185,10 @@ class OidoAmbientalLiria:
                     for i in range(leidos):
                         raw[i] = buf.get() & 0xFF
                     n_muestras = leidos // 2
-                    if n_muestras >= 512:
+                    if n_muestras >= 256:
                         enteros = struct.unpack(f"<{n_muestras}h", bytes(raw[:n_muestras * 2]))
-                        muestras_np = np.array(enteros, dtype=np.float32) / 32768.0
-                        self.analizar_bloque(muestras_np)
+                        muestras = [v / 32768.0 for v in enteros]
+                        self.analizar_bloque(muestras)
                 time.sleep(0.05)
         except Exception:
             pass
