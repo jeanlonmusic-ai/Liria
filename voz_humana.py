@@ -183,7 +183,6 @@ class MotorVozLiria:
             self.diagnostico = "Modo: Voz Sistema Android"
         else:
             self._inicializar_sherpa()
-
     def _iniciar_hilos_audio(self):
         threading.Thread(target=self._hilo_sintesis, daemon=True).start()
         threading.Thread(target=self._hilo_reproduccion, daemon=True).start()
@@ -234,6 +233,7 @@ class MotorVozLiria:
     def silenciar_todo(self):
         self.detener_audio()
         self.cerrar_oido()
+
     def _es_eco_propio(self, texto_oido):
         ahora = time.time()
         if not self._ultimo_texto_dicho or (ahora - self._tiempo_fin_habla) > 4.5:
@@ -291,7 +291,6 @@ class MotorVozLiria:
         self._speak_android_ui(oracion, 1)
         self._segundos_pendientes += max(1.2, len(oracion) * 0.068)
         self._programar_fin_habla(self._segundos_pendientes)
-
     def _hilo_sintesis(self):
         while True:
             oracion = self._cola_oraciones.get()
@@ -330,7 +329,7 @@ class MotorVozLiria:
         track.setVolume(1.0)
         return track
 
-        def _hilo_reproduccion(self):
+    def _hilo_reproduccion(self):
         ByteBuffer = autoclass("java.nio.ByteBuffer")
         try:
             self.audio_track = self._crear_audiotrack()
