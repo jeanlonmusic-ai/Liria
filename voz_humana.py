@@ -2,6 +2,7 @@
 # © 2026 Jean — Liria AI | Todos los derechos reservados.
 import os
 import re
+import time
 import queue
 import struct
 import threading
@@ -50,7 +51,7 @@ if _ANDROID_OK:
         def onError(self, error):
             self.motor._oido_activo = False
             if self.motor.modo_manos_libres and not self.motor.hablando:
-                threading.Timer(0.7, self.motor.abrir_oido).start()
+                self.motor._programar_oido(0.85)
 
         @java_method("(Landroid/os/Bundle;)V")
         def onResults(self, results):
@@ -60,13 +61,14 @@ if _ANDROID_OK:
                 lista = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if lista and lista.size() > 0 and not self.motor.hablando:
                     texto = str(lista.get(0)).strip()
-                    if texto and self.motor._cb_usuario:
-                        self.motor._cb_usuario(texto)
-                        return
+                    if texto and not self.motor._es_eco_propio(texto):
+                        if self.motor._cb_usuario:
+                            self.motor._cb_usuario(texto)
+                            return
             except Exception as e:
                 self.motor.diagnostico = f"Error oido: {e}"
             if self.motor.modo_manos_libres and not self.motor.hablando:
-                threading.Timer(0.4, self.motor.abrir_oido).start()
+                self.motor._programar_oido(0.55)
 
         @java_method("(Landroid/os/Bundle;)V")
         def onPartialResults(self, partialResults):
@@ -90,6 +92,11 @@ class MotorVozLiria:
         self._oido_activo = False
         self._recognizer = None
         self._listener = None
+        self._ultimo_texto_dicho = ""
+        self._tiempo_fin_habla = 0.0
+        self._segundos_pendientes = 0.0
+        self._timer_oido = None
+        self._timer_fin = None
         self._cola_oraciones = queue.Queue()
         self._cola_audio = queue.Queue(maxsize=8)
         self._cb_estado = None
@@ -160,7 +167,7 @@ class MotorVozLiria:
         self._cb_usuario = cb_usuario_hablo
         self._cb_nivel = cb_nivel_voz
         if self.modo_manos_libres:
-            threading.Timer(1.5, self.abrir_oido).start()
+            self._programar_oido(1.5)
 
     def configurar_voz(self, tono=None, velocidad=None, manos_libres=None):
         if tono is not None:
@@ -189,6 +196,7 @@ class MotorVozLiria:
             self.detener_audio()
         self._cancelar = False
         self.hablando = True
+        self._ultimo_texto_dicho = texto.strip()[-450:]
         if self._cb_estado:
             self._cb_estado("hablando")
         partes = [p.strip() for p in re.split(r"(?<=[.!?;:])\s+", texto.strip()) if p.strip()]
@@ -197,6 +205,13 @@ class MotorVozLiria:
 
     def detener_audio(self):
         self._cancelar = True
+        self._segundos_pendientes = 0.0
+        for t in (self._timer_fin, self._timer_oido):
+            if t is not None:
+                try:
+                    t.cancel()
+                except Exception:
+                    pass
         for q in (self._cola_oraciones, self._cola_audio):
             while not q.empty():
                 try:
@@ -219,13 +234,36 @@ class MotorVozLiria:
     def silenciar_todo(self):
         self.detener_audio()
         self.cerrar_oido()
+    def _es_eco_propio(self, texto_oido):
+        ahora = time.time()
+        if not self._ultimo_texto_dicho or (ahora - self._tiempo_fin_habla) > 4.5:
+            return False
+        a = re.sub(r"[^a-z0-9áéíóúñ\s]", "", texto_oido.lower()).strip()
+        b = re.sub(r"[^a-z0-9áéíóúñ\s]", "", self._ultimo_texto_dicho.lower()).strip()
+        if len(a) >= 4 and (a in b or b in a):
+            return True
+        palabras_a = set(a.split())
+        palabras_b = set(b.split())
+        if palabras_a and len(palabras_a & palabras_b) / float(len(palabras_a)) >= 0.7:
+            return True
+        return False
+
+    def _programar_oido(self, retraso=1.0):
+        if self._timer_oido is not None:
+            try:
+                self._timer_oido.cancel()
+            except Exception:
+                pass
+        self._timer_oido = threading.Timer(retraso, self.abrir_oido)
+        self._timer_oido.start()
+
     def _floats_a_pcm16(self, muestras):
         n = len(muestras)
         enteros = [max(-32768, min(32767, int(float(muestras[i]) * 32767.0))) for i in range(n)]
         return struct.pack(f"<{n}h", *enteros)
 
     @run_on_ui_thread
-    def _speak_android_ui(self, oracion):
+    def _speak_android_ui(self, oracion, modo_cola=1):
         if self.tts_android is not None:
             try:
                 Locale = autoclass("java.util.Locale")
@@ -235,14 +273,24 @@ class MotorVozLiria:
                 self.tts_android.setSpeechRate(float(self.velocidad))
                 params = HashMap()
                 params.put("streamType", "3")
-                self.tts_android.speak(str(oracion), 1, params)
+                self.tts_android.speak(str(oracion), int(modo_cola), params)
                 self.diagnostico = "Hablando con Voz Android"
             except Exception as e:
                 self.diagnostico = f"Err TTS: {str(e)[:60]}"
 
+    def _programar_fin_habla(self, segundos):
+        if self._timer_fin is not None:
+            try:
+                self._timer_fin.cancel()
+            except Exception:
+                pass
+        self._timer_fin = threading.Timer(segundos, self._finalizar_habla)
+        self._timer_fin.start()
+
     def _hablar_fallback_android(self, oracion):
-        self._speak_android_ui(oracion)
-        threading.Timer(max(1.3, len(oracion) * 0.07), self._finalizar_habla).start()
+        self._speak_android_ui(oracion, 1)
+        self._segundos_pendientes += max(1.2, len(oracion) * 0.068)
+        self._programar_fin_habla(self._segundos_pendientes)
 
     def _hilo_sintesis(self):
         while True:
@@ -304,11 +352,22 @@ class MotorVozLiria:
                 if self._cb_nivel:
                     self._cb_nivel(8.5)
                 self.audio_track.play()
+
                 total = len(pcm_bytes)
-                buf = ByteBuffer.allocateDirect(total)
-                buf.put(bytearray(pcm_bytes))
-                buf.flip()
-                self.audio_track.write(buf, total, 0)
+                chunk_size = 4096
+                offset = 0
+                while offset < total and not self._cancelar:
+                    pedazo = pcm_bytes[offset:offset + chunk_size]
+                    tam = len(pedazo)
+                    buf = ByteBuffer.allocateDirect(tam)
+                    buf.put(bytearray(pedazo))
+                    buf.flip()
+                    escritos = self.audio_track.write(buf, tam, 0)
+                    if escritos <= 0:
+                        break
+                    offset += escritos
+
+                time.sleep(0.35)
                 self.diagnostico = "Sherpa-ONNX HD Activo"
             except Exception as e:
                 self.diagnostico = f"FB: {str(e)[:55]}"
@@ -320,10 +379,12 @@ class MotorVozLiria:
 
     def _finalizar_habla(self):
         self.hablando = False
+        self._segundos_pendientes = 0.0
+        self._tiempo_fin_habla = time.time()
         if self.modo_manos_libres:
             if self._cb_estado:
                 self._cb_estado("escuchando")
-            threading.Timer(0.4, self.abrir_oido).start()
+            self._programar_oido(1.0)
         elif self._cb_estado:
             self._cb_estado("reposo")
 
@@ -337,6 +398,11 @@ class MotorVozLiria:
 
     def cerrar_oido(self):
         self._oido_activo = False
+        if self._timer_oido is not None:
+            try:
+                self._timer_oido.cancel()
+            except Exception:
+                pass
         if _ANDROID_OK:
             self._detener_reconocedor_ui()
         if self._cb_estado and not self.hablando:
