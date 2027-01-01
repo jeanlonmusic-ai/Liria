@@ -37,6 +37,17 @@ def before_apk_build(toolchain):
         "    </queries>\n"
     )
 
+    filtro_assist = (
+        "\n            <intent-filter>\n"
+        '                <action android:name="android.intent.action.ASSIST" />\n'
+        '                <category android:name="android.intent.category.DEFAULT" />\n'
+        "            </intent-filter>\n"
+        "            <intent-filter>\n"
+        '                <action android:name="android.intent.action.VOICE_COMMAND" />\n'
+        '                <category android:name="android.intent.category.DEFAULT" />\n'
+        "            </intent-filter>\n"
+    )
+
     for manifest_path in set(manifest_files):
         if not os.path.exists(manifest_path):
             continue
@@ -45,6 +56,13 @@ def before_apk_build(toolchain):
 
         if "android.intent.category.LAUNCHER" not in xml and "<application" in xml:
             xml = xml.replace("<application", bloque_queries + "    <application", 1)
+
+        if "android.intent.action.ASSIST" not in xml and "android.intent.action.MAIN" in xml:
+            xml = xml.replace(
+                '<category android:name="android.intent.category.LAUNCHER" />',
+                '<category android:name="android.intent.category.LAUNCHER" />\n            </intent-filter>' + filtro_assist + '            <intent-filter>',
+                1
+            )
 
         if "ServiceHeyliria" in xml and "foregroundServiceType" not in xml:
             xml = re.sub(
