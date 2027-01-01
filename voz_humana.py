@@ -330,7 +330,7 @@ class MotorVozLiria:
         track.setVolume(1.0)
         return track
 
-    def _hilo_reproduccion(self):
+        def _hilo_reproduccion(self):
         ByteBuffer = autoclass("java.nio.ByteBuffer")
         try:
             self.audio_track = self._crear_audiotrack()
@@ -351,13 +351,18 @@ class MotorVozLiria:
                     self._cb_estado("hablando")
                 if self._cb_nivel:
                     self._cb_nivel(8.5)
+
+                self.audio_track.flush()
                 self.audio_track.play()
 
-                total = len(pcm_bytes)
+                silencio_cola = b"\x00" * int(self.sample_rate * 2 * 0.25)
+                datos_completos = pcm_bytes + silencio_cola
+
+                total = len(datos_completos)
                 chunk_size = 4096
                 offset = 0
                 while offset < total and not self._cancelar:
-                    pedazo = pcm_bytes[offset:offset + chunk_size]
+                    pedazo = datos_completos[offset:offset + chunk_size]
                     tam = len(pedazo)
                     buf = ByteBuffer.allocateDirect(tam)
                     buf.put(bytearray(pedazo))
@@ -367,7 +372,15 @@ class MotorVozLiria:
                         break
                     offset += escritos
 
-                time.sleep(0.35)
+                if self._cola_audio.empty() and self._cola_oraciones.empty():
+                    time.sleep(0.28)
+                    try:
+                        self.audio_track.pause()
+                        self.audio_track.flush()
+                        self.audio_track.stop()
+                    except Exception:
+                        pass
+
                 self.diagnostico = "Sherpa-ONNX HD Activo"
             except Exception as e:
                 self.diagnostico = f"FB: {str(e)[:55]}"
