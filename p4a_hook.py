@@ -16,13 +16,19 @@ def before_apk_build(toolchain):
     bloque_queries = (
         "\n    <queries>\n"
         "        <intent>\n"
+        '            <action android:name="android.intent.action.MAIN" />\n'
+        '            <category android:name="android.intent.category.LAUNCHER" />\n'
+        "        </intent>\n"
+        "        <intent>\n"
         '            <action android:name="android.intent.action.TTS_SERVICE" />\n'
         "        </intent>\n"
         "        <intent>\n"
         '            <action android:name="android.speech.RecognitionService" />\n'
         "        </intent>\n"
         '        <package android:name="com.whatsapp" />\n'
+        '        <package android:name="com.whatsapp.w4b" />\n'
         '        <package android:name="com.google.android.youtube" />\n'
+        '        <package android:name="com.google.android.googlequicksearchbox" />\n'
         '        <package android:name="com.android.chrome" />\n'
         '        <package android:name="com.instagram.android" />\n'
         '        <package android:name="com.zhiliaoapp.musically" />\n'
@@ -37,7 +43,7 @@ def before_apk_build(toolchain):
         with open(manifest_path, "r", encoding="utf-8") as f:
             xml = f.read()
 
-        if "android.intent.action.TTS_SERVICE" not in xml and "<application" in xml:
+        if "android.intent.category.LAUNCHER" not in xml and "<application" in xml:
             xml = xml.replace("<application", bloque_queries + "    <application", 1)
 
         if "ServiceHeyliria" in xml and "foregroundServiceType" not in xml:
