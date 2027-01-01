@@ -31,27 +31,32 @@ jobs:
 
       - name: Descargar Voz Neuronal Offline (Sherpa-ONNX + Modelo Femenino)
         run: |
-          mkdir -p libs_java libs_arm64 voz_offline tmp_sherpa
+          mkdir -p libs_java libs_arm64 voz_offline tmp_sherpa tmp_aar
           GH="https://github."
           GH="${GH}com/k2-fsa/sherpa-onnx"
 
           curl -fSL "${GH}/releases/download/v2.0.4/sherpa-onnx-v2.0.4-android.tar.bz2" -o tmp_sherpa/android.tar.bz2
           tar -xjf tmp_sherpa/android.tar.bz2 -C tmp_sherpa/
-          find tmp_sherpa -path "*arm64-v8a*" -name "*.so" -exec cp {} libs_arm64/ \;
 
-          curl -fSL "${GH}/archive/refs/tags/v2.0.4.tar.gz" -o tmp_sherpa/src.tar.gz
-          tar -xzf tmp_sherpa/src.tar.gz -C tmp_sherpa/
-          find tmp_sherpa -path "*/sherpa-onnx/java-api/src/main/java/com/k2fsa/sherpa/onnx/*.java" > tmp_sherpa/fuentes.txt
-          mkdir -p tmp_sherpa/clases
-          javac -d tmp_sherpa/clases @tmp_sherpa/fuentes.txt
-          jar cf libs_java/sherpa-onnx.jar -C tmp_sherpa/clases .
+          AAR_FILE=$(find tmp_sherpa -name "*.aar" | head -n 1)
+          if [ -n "$AAR_FILE" ]; then
+            unzip -q "$AAR_FILE" -d tmp_aar/
+            cp tmp_aar/classes.jar libs_java/sherpa-onnx.jar
+            find tmp_aar -path "*arm64-v8a*" -name "*.so" -exec cp {} libs_arm64/ \;
+          else
+            find tmp_sherpa -name "*.jar" -exec cp {} libs_java/sherpa-onnx.jar \;
+            find tmp_sherpa -path "*arm64-v8a*" -name "*.so" -exec cp {} libs_arm64/ \;
+          fi
+
+          jar tf libs_java/sherpa-onnx.jar | grep OfflineTts
+          ls -lh libs_java/sherpa-onnx.jar libs_arm64/
 
           curl -fSL "${GH}/releases/download/tts-models/vits-piper-es_MX-claude-high.tar.bz2" -o tmp_sherpa/voz.tar.bz2
           tar -xjf tmp_sherpa/voz.tar.bz2 -C tmp_sherpa/
           cp tmp_sherpa/vits-piper-es_MX-claude-high/es_MX-claude-high.onnx voz_offline/model.onnx
           cp tmp_sherpa/vits-piper-es_MX-claude-high/tokens.txt voz_offline/tokens.txt
           cp -r tmp_sherpa/vits-piper-es_MX-claude-high/espeak-ng-data voz_offline/espeak-ng-data
-          rm -rf tmp_sherpa
+          rm -rf tmp_sherpa tmp_aar
 
       - name: Instalar Buildozer y Cython 3.0.11
         run: |
