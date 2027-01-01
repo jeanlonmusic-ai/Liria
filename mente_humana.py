@@ -2,11 +2,14 @@
 # © 2026 Jean — Liria AI | Todos los derechos reservados.
 import re
 import ssl
+import json
+import random
 import urllib.request
 from datetime import datetime
 from cerebro_humano import CerebroHumano
 from acciones_telefono import AccionesTelefono
 from companero_neon import CompaneroNeon
+from oido_ambiental import oido_ambiental
 
 class MenteHumana:
     def __init__(self, modo_creador=True):
@@ -30,6 +33,7 @@ class MenteHumana:
             "bateria": "batería",
             "teléfono": "telefono",
             "dólar": "dolar",
+            "música": "musica",
         }
         for k, v in reemplazos.items():
             t = t.replace(k, v)
@@ -66,18 +70,16 @@ class MenteHumana:
         if estado == "esperando_destino_mensaje":
             contacto = self.cerebro.buscar_contacto(texto)
             if contacto:
-                self.cerebro.fijar_estado("esperando_cuerpo_mensaje", {
-                    "nombre": contacto["nombre"],
-                    "telefono": contacto["telefono"]
-                })
+                datos["nombre"] = contacto["nombre"]
+                datos["telefono"] = contacto["telefono"]
+                self.cerebro.fijar_estado("esperando_cuerpo_mensaje", datos)
                 return f"Perfecto, para {contacto['nombre']}. ¿Qué quieres que diga el mensaje?"
             nums = re.findall(r"\+?\d[\d\s\-]{6,14}", texto)
             if nums:
                 tel = "".join(c for c in nums[0] if c.isdigit() or c == "+")
-                self.cerebro.fijar_estado("esperando_cuerpo_mensaje", {
-                    "nombre": tel,
-                    "telefono": tel
-                })
+                datos["nombre"] = tel
+                datos["telefono"] = tel
+                self.cerebro.fijar_estado("esperando_cuerpo_mensaje", datos)
                 return f"De acuerdo, al número {tel}. Dictame el texto del mensaje."
             return f"No tengo a '{texto}' en mi agenda todavía. Dime su número o un contacto guardado."
 
@@ -86,15 +88,16 @@ class MenteHumana:
             if not cuerpo.endswith((".", "!", "?")):
                 cuerpo += "."
             datos["mensaje"] = cuerpo
+            canal = "SMS" if datos.get("via_sms") else "WhatsApp"
             self.cerebro.fijar_estado("confirmar_envio_mensaje", datos)
-            return (
-                f"Redacté esto para {datos['nombre']}: \"{cuerpo}\" "
-                f"¿Lo envío ahora por WhatsApp?"
-            )
+            return f"Redacté esto para {datos['nombre']}: \"{cuerpo}\" ¿Lo envío ahora por {canal}?"
 
         if estado == "confirmar_envio_mensaje":
             if any(p in norm for p in ["si", "sí", "envia", "envía", "dale", "manda", "hazlo", "confirmo"]):
-                ok, res = self.acciones.enviar_whatsapp(datos["telefono"], datos["mensaje"])
+                if datos.get("via_sms"):
+                    _, res = self.acciones.enviar_sms(datos["telefono"], datos["mensaje"])
+                else:
+                    _, res = self.acciones.enviar_whatsapp(datos["telefono"], datos["mensaje"])
                 self.cerebro.limpiar_estado()
                 return res
             self.cerebro.limpiar_estado()
@@ -109,6 +112,13 @@ class MenteHumana:
             if not consulta_neon:
                 consulta_neon = "preséntate"
             return self.neon.procesar_neon(consulta_neon, es_creador=self.modo_creador)
+
+        if any(p in norm for p in ["limpia memoria", "borra memoria", "limpia recuerdos", "borra recuerdos"]):
+            self.cerebro.limpiar_memoria_charla()
+            return f"Listo, {trato}. Limpié el historial de charla para empezar fresco."
+
+        if any(p in norm for p in ["que escuchas", "qué escuchas", "que ruido", "qué ruido", "hay musica", "hay bulla", "entorno"]):
+            return oido_ambiental.resumen_entorno()
 
         if any(p in norm for p in ["quien eres", "quién eres", "tu creador", "copyright", "quien te creo"]):
             return (
@@ -146,9 +156,11 @@ class MenteHumana:
                 return f"Detecté el número {tel}, {trato}. ¿Con qué nombre lo guardo?"
             return f"Claro, {trato}. Dime el número de teléfono que quieres registrar."
 
-        if any(p in norm for p in ["redacta", "escribe", "manda", "envia", "envía"]) and any(p in norm for p in ["mensaje", "whatsapp", "texto"]):
-            self.cerebro.fijar_estado("esperando_destino_mensaje", {})
-            return f"Con gusto, {trato}. ¿A quién va dirigido el mensaje? Dime el nombre o el número."
+        if any(p in norm for p in ["redacta", "escribe", "manda", "envia", "envía"]) and any(p in norm for p in ["mensaje", "whatsapp", "sms", "texto"]):
+            via_sms = "sms" in norm or "mensaje de texto" in norm
+            self.cerebro.fijar_estado("esperando_destino_mensaje", {"via_sms": via_sms})
+            canal = "SMS" if via_sms else "WhatsApp"
+            return f"Con gusto, {trato}. ¿A quién le envío el {canal}? Dime el nombre o el número."
 
         if norm.startswith(("llama ", "llamar ", "haz una llamada")):
             objetivo = re.sub(r"^(llama a|llamar a|llama|llamar|haz una llamada a)\s*", "", norm).strip()
@@ -162,6 +174,14 @@ class MenteHumana:
                 return msg
             return f"No encontré a '{objetivo}' en tu agenda, {trato}."
 
+        if norm.startswith(("busca ", "buscar ", "investiga ")):
+            en_yt = "youtube" in norm
+            consulta = re.sub(r"^(busca|buscar|investiga)\s*(en google|en internet|en youtube)?\s*", "", norm).strip()
+            consulta = consulta.replace("en google", "").replace("en youtube", "").strip()
+            if consulta:
+                _, msg = self.acciones.buscar_en_google(consulta, en_youtube=en_yt)
+                return msg
+
         if any(p in norm for p in ["bcv", "dolar", "tasa", "precio del dolar"]):
             return self._consultar_bcv()
 
@@ -174,7 +194,7 @@ class MenteHumana:
             ahora = datetime.now().strftime("%I:%M %p")
             return f"Son las {ahora}, {trato}."
 
-        return self._conversacion_natural(texto, trato)
+        return self._conversacion_natural(texto, norm, trato)
 
     def _consultar_bcv(self):
         trato = self._saludo_trato()
@@ -186,30 +206,37 @@ class MenteHumana:
 
         try:
             req = urllib.request.Request(
-                "https://bcv.org.ve",
+                "https://dolarapi.com",
                 headers={"User-Agent": "Mozilla/5.0"}
             )
             with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
-                html = resp.read().decode("utf-8", errors="ignore")
-            match = re.search(r'id="dolar".*?<strong>\s*([\d,\.]+)\s*</strong>', html, re.S)
-            if match:
-                valor = match.group(1).strip()
-                return f"La tasa oficial del BCV está en {valor} bolívares por dólar, {trato}."
-            return f"Conecté con el BCV, {trato}, pero no pude leer la cifra exacta en este momento."
+                data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, dict) and data.get("promedio"):
+                return f"El dólar oficial del BCV está en {float(data['promedio']):.2f} bolívares, {trato}."
         except Exception:
-            return f"No tengo acceso a internet en este instante para consultar el BCV, {trato}."
+            pass
 
-    def _conversacion_natural(self, texto, trato):
+        return f"No pude conectar con el BCV en este momento, {trato}. Revisa tu conexión."
+
+    def _conversacion_natural(self, texto, norm, trato):
+        if any(p in norm for p in ["hola", "buenos dias", "buenas tardes", "buenas noches", "como estas", "cómo estás", "hey liria"]):
+            return f"¡Hola {trato}! Aquí estoy contigo, lista para ayudarte. ¿Qué hacemos?"
+
         recuerdo = self.cerebro.recordar_relevante(texto)
         self.cerebro.guardar_recuerdo(texto, tipo="charla")
 
         if recuerdo:
-            return f"Te entiendo, {trato}. Por cierto, {recuerdo}. ¿Seguimos trabajando sobre eso?"
+            return f"Te entiendo, {trato}. Por cierto, {recuerdo}. ¿Seguimos con eso?"
 
         if "?" in texto:
-            return f"Buena pregunta, {trato}. Déjame analizarlo contigo: ¿qué enfoque prefieres que tomemos?"
+            return f"Buena pregunta, {trato}. Dime qué detalle quieres que revisemos juntos."
 
-        return f"Recibido, {trato}. Lo tengo registrado en mi memoria activa. ¿Qué siguiente paso quieres que ejecutemos?"
+        respuestas = [
+            f"Te escucho claro, {trato}. ¿Quieres que busque información sobre eso o ejecutamos una acción?",
+            f"Entendido, {trato}. Dime si necesitas que abra una app, envíe un mensaje o investigue algo.",
+            f"Aquí sigo atenta, {trato}. ¿Cuál es nuestra siguiente orden?",
+        ]
+        return random.choice(respuestas)
 
     def responder(self, texto, es_creador=True, nombre_creador="Jean"):
         self.modo_creador = es_creador
