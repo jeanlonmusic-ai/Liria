@@ -164,24 +164,30 @@ class MotorVozLiria:
                 return
 
             dir_espeak = espeak if os.path.isdir(espeak) else ""
-            vits = OfflineTtsVitsModelConfig()
-            vits.setModel(str(modelo))
-            vits.setLexicon("")
-            vits.setTokens(str(tokens))
-            vits.setDataDir(str(dir_espeak))
-
-            model_cfg = OfflineTtsModelConfig()
-            model_cfg.setVits(vits)
-            model_cfg.setNumThreads(2)
-            model_cfg.setDebug(False)
-
-            tts_cfg = OfflineTtsConfig()
-            tts_cfg.setModel(model_cfg)
+            try:
+                vits = OfflineTtsVitsModelConfig(str(modelo), "", str(tokens), str(dir_espeak), 1.0, 0.8, 0.667)
+            except Exception:
+                try:
+                    vits = OfflineTtsVitsModelConfig(str(modelo), "", str(tokens), str(dir_espeak))
+                except Exception as e1:
+                    firmas = [str([p.getName() for p in c.getParameterTypes()]) for c in OfflineTtsVitsModelConfig.getConstructors()]
+                    self.diagnostico = f"Vits firm: {firmas[0] if firmas else e1}"
+                    return
 
             try:
-                self.tts = OfflineTts(tts_cfg)
+                model_cfg = OfflineTtsModelConfig(vits, 2, False, "cpu")
             except Exception:
+                model_cfg = OfflineTtsModelConfig(vits, 2, False)
+
+            try:
+                tts_cfg = OfflineTtsConfig(model_cfg, "", 1, 0.0)
+            except Exception:
+                tts_cfg = OfflineTtsConfig(model_cfg)
+
+            try:
                 self.tts = OfflineTts(None, tts_cfg)
+            except Exception:
+                self.tts = OfflineTts(tts_cfg)
 
             self.sample_rate = int(self.tts.getSampleRate())
             self.diagnostico = f"Sherpa-ONNX HD Activo ({self.sample_rate}Hz)"
