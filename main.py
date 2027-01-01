@@ -19,6 +19,7 @@ from kivy.uix.popup import Popup
 
 from voz_humana import liria_voz
 from mente_humana import mente_liria
+from oido_ambiental import oido_ambiental
 
 Window.clearcolor = (0.03, 0.04, 0.08, 1)
 
@@ -170,6 +171,9 @@ class LiriaHumanaApp(App):
         return raiz
     def on_start(self):
         self._controlar_servicio_segundo_plano(False)
+        oido_ambiental.iniciar(
+            cb_evento=lambda tipo, desc: Clock.schedule_once(lambda dt: self._notificar_entorno(tipo, desc), 0)
+        )
         liria_voz.iniciar(
             cb_estado=lambda est: Clock.schedule_once(lambda dt: self._actualizar_estado_ui(est), 0),
             cb_usuario_hablo=lambda txt: Clock.schedule_once(lambda dt: self._procesar_entrada_humana(txt), 0),
@@ -177,8 +181,13 @@ class LiriaHumanaApp(App):
         )
         Clock.schedule_once(lambda dt: self._responder_y_hablar("Hola Jean, ya estoy aquí contigo. Dime, ¿qué hacemos hoy?"), 1.0)
 
+    def _notificar_entorno(self, tipo, desc):
+        if not liria_voz.hablando and tipo == "explosion":
+            self.lbl_estado.text = "Alerta acústica: fosforito detectado"
+
     def _actualizar_estado_ui(self, estado):
         self.aura.estado = estado
+        oido_ambiental.pausar(estado in ("escuchando", "hablando"))
         textos = {
             "escuchando": "Te escucho...",
             "hablando": "Liria hablando...",
@@ -308,7 +317,6 @@ class LiriaHumanaApp(App):
         box.add_widget(btn_probar)
 
         Popup(title="Configurar a Liria — © 2026 Jean", content=box, size_hint=(0.90, 0.78)).open()
-
     def _controlar_servicio_segundo_plano(self, activar):
         try:
             from kivy.utils import platform
@@ -334,6 +342,7 @@ class LiriaHumanaApp(App):
 
     def on_pause(self):
         liria_voz.cerrar_oido()
+        oido_ambiental.pausar(True)
         self._controlar_servicio_segundo_plano(True)
         return True
 
