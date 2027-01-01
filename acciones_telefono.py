@@ -5,6 +5,9 @@ import urllib.parse
 PAQUETES_CONOCIDOS = {
     "youtube": ["com.google.android.youtube", "com.google.android.apps.youtube.music"],
     "you tube": ["com.google.android.youtube"],
+    "files de google": ["com.google.android.apps.nbu.files"],
+    "files": ["com.google.android.apps.nbu.files"],
+    "archivos": ["com.google.android.apps.nbu.files", "com.android.documentsui"],
     "google": ["com.google.android.googlequicksearchbox", "com.android.chrome"],
     "buscador": ["com.google.android.googlequicksearchbox"],
     "chrome": ["com.android.chrome"],
@@ -194,6 +197,27 @@ class AccionesTelefono:
         except Exception as e:
             return False, f"No pude crear la alarma: {e}"
 
+    def _respaldo_uri_app(self, act, objetivo):
+        s = chr(47)
+        uris = {
+            "youtube": f"https:{s}{s}www.youtube.com",
+            "you tube": f"https:{s}{s}www.youtube.com",
+            "google": f"https:{s}{s}https://google.com",
+            "chrome": f"https:{s}{s}https://google.com",
+            "navegador": f"https:{s}{s}https://google.com",
+            "maps": f"https:{s}{s}https://google.com",
+            "mapas": f"https:{s}{s}https://google.com",
+            "play store": "market:" + s + s + "details?id=com.android.vending",
+            "tienda": "market:" + s + s + "details?id=com.android.vending",
+        }
+        for clave, enlace in uris.items():
+            if clave == objetivo or clave in objetivo:
+                intent = self.Intent(self.Intent.ACTION_VIEW, self.Uri.parse(enlace))
+                intent.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
+                act.startActivity(intent)
+                return True, f"Abriendo {clave.title()}."
+        return False, ""
+
     def abrir_app(self, nombre_app):
         if not self.es_android:
             return False, "Solo disponible en Android."
@@ -216,6 +240,7 @@ class AccionesTelefono:
                             launch.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
                             act.startActivity(launch)
                             return True, f"Abriendo {clave.title()}."
+
             intent_main = self.Intent(self.Intent.ACTION_MAIN, None)
             intent_main.addCategory(self.Intent.CATEGORY_LAUNCHER)
             actividades = pm.queryIntentActivities(intent_main, 0)
@@ -229,6 +254,10 @@ class AccionesTelefono:
                         launch.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
                         act.startActivity(launch)
                         return True, f"Abriendo {etiqueta.title()}."
+
+            ok_uri, msg_uri = self._respaldo_uri_app(act, objetivo)
+            if ok_uri:
+                return True, msg_uri
 
             return False, f"No encontré la aplicación {nombre_app}."
         except Exception as e:
