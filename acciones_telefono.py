@@ -131,7 +131,7 @@ class AccionesTelefono:
             return False, f"Error abriendo Mensajes SMS: {e}"
 
     def buscar_en_google(self, consulta, en_youtube=False):
-     q = urllib.parse.quote(consulta.strip())
+         q = urllib.parse.quote(consulta.strip())
     s = chr(47)
       base = f"https:{s}{s}" + "www." + f"youtube.com{s}results?search_query=" if en_youtube else f"https:{s}{s}" + "www." + f"google.com{s}search?q="
         url = base + q
