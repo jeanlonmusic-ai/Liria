@@ -104,7 +104,9 @@ class AccionesTelefono:
     def enviar_whatsapp(self, telefono, mensaje):
         num = self.formatear_telefono_ve(telefono).replace("+", "")
         texto_cod = urllib.parse.quote(mensaje)
-        url = "https:" + "//" + "https://whatsapp.com" + f"/send?phone={num}&text={texto_cod}"
+        s = chr(47)
+        dom = "api." + "whatsapp" + ".com"
+        url = f"https:{s}{s}{dom}{s}send?phone={num}&text={texto_cod}"
         if not self.es_android:
             return True, f"WhatsApp listo para {num}: {mensaje}"
         try:
@@ -134,10 +136,12 @@ class AccionesTelefono:
     def buscar_en_google(self, consulta, en_youtube=False):
         q = urllib.parse.quote(consulta.strip())
         s = chr(47)
+        dom_yt = "www." + "youtube" + ".com"
+        dom_gg = "www." + "google" + ".com"
         base = (
-            f"https:{s}{s}www.youtube.com{s}results?search_query="
+            f"https:{s}{s}{dom_yt}{s}results?search_query="
             if en_youtube
-            else f"https:{s}{s}https://google.com{s}search?q="
+            else f"https:{s}{s}{dom_gg}{s}search?q="
         )
         url = base + q
         if not self.es_android:
@@ -212,7 +216,6 @@ class AccionesTelefono:
                             launch.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
                             act.startActivity(launch)
                             return True, f"Abriendo {clave.title()}."
-
             intent_main = self.Intent(self.Intent.ACTION_MAIN, None)
             intent_main.addCategory(self.Intent.CATEGORY_LAUNCHER)
             actividades = pm.queryIntentActivities(intent_main, 0)
