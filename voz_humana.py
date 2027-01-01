@@ -16,14 +16,12 @@ except Exception:
     def run_on_ui_thread(fn):
         return fn
 
-
 def _pausar_oido_ambiental(estado):
     try:
         from oido_ambiental import oido_ambiental
         oido_ambiental.pausar(estado)
     except Exception:
         pass
-
 
 if _ANDROID_OK:
     class _EscuchaAndroid(PythonJavaClass):
@@ -79,7 +77,7 @@ if _ANDROID_OK:
             except Exception as e:
                 self.motor.diagnostico = f"Error oido: {e}"
             if self.motor.modo_manos_libres and not self.motor.hablando:
-                self.motor._programar_oido(0.65)
+                self.motor._programar_oido(0.75)
 
         @java_method("(Landroid/os/Bundle;)V")
         def onPartialResults(self, partialResults):
@@ -101,6 +99,8 @@ class MotorVozLiria:
         self.diagnostico = "Iniciando motor neuronal..."
         self._cancelar = False
         self._oido_activo = False
+        self._oraciones_pendientes = 0
+        self._lock_voz = threading.Lock()
         self._recognizer = None
         self._listener = None
         self._historial_dicho = []
@@ -181,7 +181,7 @@ class MotorVozLiria:
         self._cb_usuario = cb_usuario_hablo
         self._cb_nivel = cb_nivel_voz
         if self.modo_manos_libres:
-            self._programar_oido(1.8)
+            self._programar_oido(2.2)
 
     def configurar_voz(self, tono=None, velocidad=None, manos_libres=None):
         if tono is not None:
@@ -208,7 +208,7 @@ class MotorVozLiria:
         if limpio:
             self._historial_dicho.append((limpio, ahora))
         self._historial_dicho = [
-            (t, ts) for (t, ts) in self._historial_dicho if (ahora - ts) <= 12.0
+            (t, ts) for (t, ts) in self._historial_dicho if (ahora - ts) <= 14.0
         ]
 
     def decir(self, texto, interrumpir=True):
@@ -224,12 +224,16 @@ class MotorVozLiria:
         if self._cb_estado:
             self._cb_estado("hablando")
         partes = [p.strip() for p in re.split(r"(?<=[.!?;:])\s+", texto.strip()) if p.strip()]
+        with self._lock_voz:
+            self._oraciones_pendientes += len(partes)
         for oracion in partes:
             self._cola_oraciones.put(oracion)
 
     def detener_audio(self):
         self._cancelar = True
         self._segundos_pendientes = 0.0
+        with self._lock_voz:
+            self._oraciones_pendientes = 0
         for t in (self._timer_fin, self._timer_oido):
             if t is not None:
                 try:
@@ -262,7 +266,7 @@ class MotorVozLiria:
 
     def _es_eco_propio(self, texto_oido):
         ahora = time.time()
-        if self.hablando or (ahora - self._tiempo_fin_habla) < 1.3:
+        if self.hablando or self._oraciones_pendientes > 0 or (ahora - self._tiempo_fin_habla) < 1.6:
             return True
         a = re.sub(r"[^a-z0-9áéíóúñ\s]", "", texto_oido.lower()).strip()
         if not a:
@@ -270,16 +274,16 @@ class MotorVozLiria:
         palabras_a = a.split()
         if len(palabras_a) >= 2 and len(set(palabras_a)) == 1:
             return True
-        recientes = [t for (t, ts) in self._historial_dicho if (ahora - ts) <= 8.5]
+        recientes = [t for (t, ts) in self._historial_dicho if (ahora - ts) <= 10.0]
         for b in recientes:
             if len(a) >= 3 and (a in b or b in a):
                 return True
             set_a = set(palabras_a)
             set_b = set(b.split())
-            if set_a and len(set_a & set_b) / float(len(set_a)) >= 0.55:
+            if set_a and len(set_a & set_b) / float(len(set_a)) >= 0.50:
                 return True
         return False
-    def _programar_oido(self, retraso=1.4):
+    def _programar_oido(self, retraso=1.6):
         if self._timer_oido is not None:
             try:
                 self._timer_oido.cancel()
@@ -314,12 +318,12 @@ class MotorVozLiria:
                 self._timer_fin.cancel()
             except Exception:
                 pass
-        self._timer_fin = threading.Timer(segundos, self._finalizar_habla)
+        self._timer_fin = threading.Timer(segundos, self._finalizar_habla_forzado)
         self._timer_fin.start()
 
     def _hablar_fallback_android(self, oracion):
         self._speak_android_ui(oracion, 1)
-        self._segundos_pendientes += max(1.3, len(oracion) * 0.072)
+        self._segundos_pendientes += max(1.4, len(oracion) * 0.075)
         self._programar_fin_habla(self._segundos_pendientes)
 
     def _hilo_sintesis(self):
@@ -371,7 +375,7 @@ class MotorVozLiria:
         while True:
             pcm_bytes, oracion = self._cola_audio.get()
             if self._cancelar:
-                self._finalizar_habla()
+                self._finalizar_habla_forzado()
                 continue
             try:
                 if self.audio_track is None:
@@ -385,7 +389,7 @@ class MotorVozLiria:
                 self.audio_track.flush()
                 self.audio_track.play()
 
-                silencio_cola = b"\x00" * int(self.sample_rate * 2 * 0.30)
+                silencio_cola = b"\x00" * int(self.sample_rate * 2 * 0.35)
                 datos_completos = pcm_bytes + silencio_cola
 
                 total = len(datos_completos)
@@ -402,25 +406,28 @@ class MotorVozLiria:
                         break
                     offset += escritos
 
-                if self._cola_audio.empty() and self._cola_oraciones.empty():
-                    time.sleep(0.35)
+                with self._lock_voz:
+                    self._oraciones_pendientes = max(0, self._oraciones_pendientes - 1)
+                    restantes = self._oraciones_pendientes
+
+                if restantes == 0:
+                    time.sleep(0.40)
                     try:
                         self.audio_track.pause()
                         self.audio_track.flush()
                         self.audio_track.stop()
                     except Exception:
                         pass
+                    self._finalizar_habla_forzado()
 
                 self.diagnostico = "Sherpa-ONNX HD Activo"
             except Exception as e:
                 self.diagnostico = f"FB: {str(e)[:55]}"
                 self._hablar_fallback_android(oracion)
-                continue
-            finally:
-                if self._cola_audio.empty() and self._cola_oraciones.empty():
-                    self._finalizar_habla()
 
-    def _finalizar_habla(self):
+    def _finalizar_habla_forzado(self):
+        with self._lock_voz:
+            self._oraciones_pendientes = 0
         self.hablando = False
         self._segundos_pendientes = 0.0
         self._tiempo_fin_habla = time.time()
@@ -428,12 +435,12 @@ class MotorVozLiria:
         if self.modo_manos_libres:
             if self._cb_estado:
                 self._cb_estado("escuchando")
-            self._programar_oido(1.6)
+            self._programar_oido(1.7)
         elif self._cb_estado:
             self._cb_estado("reposo")
 
     def abrir_oido(self):
-        if self.hablando or not self.modo_manos_libres:
+        if self.hablando or self._oraciones_pendientes > 0 or not self.modo_manos_libres:
             return
         _pausar_oido_ambiental(True)
         if self._cb_estado:
@@ -455,7 +462,7 @@ class MotorVozLiria:
 
     @run_on_ui_thread
     def _iniciar_reconocedor_ui(self):
-        if self.hablando or self._oido_activo:
+        if self.hablando or self._oraciones_pendientes > 0 or self._oido_activo:
             return
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
@@ -472,11 +479,15 @@ class MotorVozLiria:
                 self._recognizer.setRecognitionListener(self._listener)
 
             intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-VE")
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "es-VE")
-            intent.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, True)
-            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, False)
+            try:
+                from oido_offline import stt_offline
+                stt_offline.configurar_intent_android(intent, RecognizerIntent)
+            except Exception:
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-VE")
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "es-VE")
+                intent.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, True)
+                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, False)
             self._oido_activo = True
             self._recognizer.startListening(intent)
         except Exception as e:
@@ -491,6 +502,5 @@ class MotorVozLiria:
                 self._recognizer.cancel()
         except Exception:
             pass
-
 
 liria_voz = MotorVozLiria()
