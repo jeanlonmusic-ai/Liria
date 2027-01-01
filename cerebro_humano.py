@@ -4,6 +4,15 @@ import os
 import sqlite3
 from datetime import datetime
 
+FRASES_CONTAMINADAS = (
+    "memoria activa",
+    "me comentaste sobre",
+    "recibido, jean",
+    "siguiente paso quieres",
+    "seguimos trabajando sobre eso",
+    "anime",
+)
+
 class CerebroHumano:
     def __init__(self, ruta_db=None):
         if ruta_db is None:
@@ -18,6 +27,7 @@ class CerebroHumano:
         self.estado_pendiente = None
         self.datos_pendientes = {}
         self._inicializar_db()
+        self.purgar_recuerdos_falsos()
 
     def _conectar(self):
         return sqlite3.connect(self.ruta_db, check_same_thread=False)
@@ -47,6 +57,19 @@ class CerebroHumano:
                     valor TEXT
                 )
             """)
+            conn.commit()
+
+    def purgar_recuerdos_falsos(self):
+        with self._conectar() as conn:
+            cur = conn.cursor()
+            for pat in FRASES_CONTAMINADAS:
+                cur.execute("DELETE FROM recuerdos WHERE LOWER(contenido) LIKE ?", (f"%{pat}%",))
+            conn.commit()
+
+    def limpiar_memoria_charla(self):
+        with self._conectar() as conn:
+            cur = conn.cursor()
+            cur.execute("DELETE FROM recuerdos WHERE tipo = 'charla'")
             conn.commit()
 
     def fijar_estado(self, estado, datos=None):
@@ -87,12 +110,18 @@ class CerebroHumano:
         return None
 
     def guardar_recuerdo(self, texto, tipo="charla"):
+        limpio = texto.strip()
+        low = limpio.lower()
+        if len(limpio.split()) < 3:
+            return
+        if any(pat in low for pat in FRASES_CONTAMINADAS):
+            return
         ahora = datetime.now().isoformat()
         with self._conectar() as conn:
             cur = conn.cursor()
             cur.execute(
                 "INSERT INTO recuerdos (tipo, contenido, fecha) VALUES (?, ?, ?)",
-                (tipo, texto.strip(), ahora)
+                (tipo, limpio, ahora)
             )
             conn.commit()
 
@@ -121,12 +150,15 @@ class CerebroHumano:
             return None
         with self._conectar() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT contenido, fecha FROM recuerdos ORDER BY id DESC LIMIT 30")
+            cur.execute("SELECT contenido, fecha FROM recuerdos ORDER BY id DESC LIMIT 25")
             filas = cur.fetchall()
         for contenido, fecha in filas:
-            if contenido.lower() == texto_actual.lower():
+            low_c = contenido.lower()
+            if low_c == texto_actual.lower():
                 continue
-            if any(p in contenido.lower() for p in palabras):
+            if any(pat in low_c for pat in FRASES_CONTAMINADAS):
+                continue
+            if any(p in low_c for p in palabras):
                 cuando = self._tiempo_humano(fecha)
                 return f"{cuando} me comentaste sobre '{contenido}'"
         return None
