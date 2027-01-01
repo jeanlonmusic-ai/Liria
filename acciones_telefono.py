@@ -104,7 +104,7 @@ class AccionesTelefono:
     def enviar_whatsapp(self, telefono, mensaje):
         num = self.formatear_telefono_ve(telefono).replace("+", "")
         texto_cod = urllib.parse.quote(mensaje)
-        url = "https:" + "//" + "api.whatsapp.com" + f"/send?phone={num}&text={texto_cod}"
+        url = "https:" + "//" + "https://whatsapp.com" + f"/send?phone={num}&text={texto_cod}"
         if not self.es_android:
             return True, f"WhatsApp listo para {num}: {mensaje}"
         try:
@@ -137,7 +137,7 @@ class AccionesTelefono:
         base = (
             f"https:{s}{s}www.youtube.com{s}results?search_query="
             if en_youtube
-            else f"https:{s}{s}www.google.com{s}search?q="
+            else f"https:{s}{s}https://google.com{s}search?q="
         )
         url = base + q
         if not self.es_android:
