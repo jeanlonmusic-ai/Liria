@@ -93,7 +93,6 @@ if _ANDROID_OK:
         @java_method("(ILandroid/os/Bundle;)V")
         def onEvent(self, eventType, params):
             pass
-
 class MotorVozLiria:
     def __init__(self):
         self.tts = None
@@ -163,17 +162,32 @@ class MotorVozLiria:
             if not modelo:
                 self.diagnostico = f"ONNX no hallado en {os.getcwd()}"
                 return
-            vits = OfflineTtsVitsModelConfig(
-                model=modelo, lexicon="", tokens=tokens,
-                dataDir=espeak if os.path.isdir(espeak) else ""
-            )
-            model_cfg = OfflineTtsModelConfig(vits=vits, numThreads=2, debug=False)
-            self.tts = OfflineTts(OfflineTtsConfig(model=model_cfg))
+
+            dir_espeak = espeak if os.path.isdir(espeak) else ""
+            vits = OfflineTtsVitsModelConfig()
+            vits.setModel(str(modelo))
+            vits.setLexicon("")
+            vits.setTokens(str(tokens))
+            vits.setDataDir(str(dir_espeak))
+
+            model_cfg = OfflineTtsModelConfig()
+            model_cfg.setVits(vits)
+            model_cfg.setNumThreads(2)
+            model_cfg.setDebug(False)
+
+            tts_cfg = OfflineTtsConfig()
+            tts_cfg.setModel(model_cfg)
+
+            try:
+                self.tts = OfflineTts(tts_cfg)
+            except Exception:
+                self.tts = OfflineTts(None, tts_cfg)
+
             self.sample_rate = int(self.tts.getSampleRate())
             self.diagnostico = f"Sherpa-ONNX HD Activo ({self.sample_rate}Hz)"
         except Exception as e:
             self.tts = None
-            self.diagnostico = f"Sherpa fallo: {str(e)[:55]}"
+            self.diagnostico = f"Sherpa err: {str(e)[:65]}"
 
     @run_on_ui_thread
     def _inicializar_tts_android(self):
@@ -185,7 +199,6 @@ class MotorVozLiria:
             self.tts_android.setLanguage(Locale("es", "MX"))
         except Exception as e:
             self.diagnostico += f" | Sin TTS: {str(e)[:35]}"
-
     def iniciar(self, cb_estado=None, cb_usuario_hablo=None, cb_nivel_voz=None):
         self._cb_estado = cb_estado
         self._cb_usuario = cb_usuario_hablo
@@ -295,7 +308,6 @@ class MotorVozLiria:
             if set_a and len(set_a & set_b) / float(len(set_a)) >= 0.45:
                 return True
         return False
-
     def _programar_oido(self, retraso=1.8):
         if self._timer_oido is not None:
             try:
