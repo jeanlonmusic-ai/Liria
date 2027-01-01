@@ -54,14 +54,15 @@ def before_apk_build(toolchain):
         with open(manifest_path, "r", encoding="utf-8") as f:
             xml = f.read()
 
-        if "android.intent.category.LAUNCHER" not in xml and "<application" in xml:
+        if "<queries>" not in xml and "<application" in xml:
             xml = xml.replace("<application", bloque_queries + "    <application", 1)
 
         if "android.intent.action.ASSIST" not in xml and "android.intent.action.MAIN" in xml:
-            xml = xml.replace(
-                '<category android:name="android.intent.category.LAUNCHER" />',
-                '<category android:name="android.intent.category.LAUNCHER" />\n            </intent-filter>' + filtro_assist + '            <intent-filter>',
-                1
+            xml = re.sub(
+                r'(<category android:name="android\.intent\.category\.LAUNCHER"\s*/>\s*</intent-filter>)',
+                r'\1' + filtro_assist,
+                xml,
+                count=1
             )
 
         if "ServiceHeyliria" in xml and "foregroundServiceType" not in xml:
