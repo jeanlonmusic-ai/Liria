@@ -132,7 +132,7 @@ class AccionesTelefono:
 
     def buscar_en_google(self, consulta, en_youtube=False):
         q = urllib.parse.quote(consulta.strip())
-        base = ("https:" + "https://youtube.com") if en_youtube else ("https:" + "https://google.com")
+        base = ("https:" + "//www." + "https://youtube.com") if en_youtube else ("https:" + "//www." + "https://google.com")
         url = base + q
         if not self.es_android:
             return True, f"Buscando {consulta}."
