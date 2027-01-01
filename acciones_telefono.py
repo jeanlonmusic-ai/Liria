@@ -36,6 +36,7 @@ PAQUETES_CONOCIDOS = {
     "fotos": ["com.google.android.apps.photos"],
 }
 
+
 class AccionesTelefono:
     def __init__(self):
         self.es_android = False
@@ -99,6 +100,7 @@ class AccionesTelefono:
             return True, f"Volumen ajustado exactamente al {pct}%."
         except Exception as e:
             return False, f"No pude cambiar el volumen: {e}"
+
     def enviar_whatsapp(self, telefono, mensaje):
         num = self.formatear_telefono_ve(telefono).replace("+", "")
         texto_cod = urllib.parse.quote(mensaje)
@@ -114,7 +116,6 @@ class AccionesTelefono:
             return True, "Abriendo WhatsApp con el mensaje redactado."
         except Exception as e:
             return False, f"Error abriendo WhatsApp: {e}"
-
     def enviar_sms(self, telefono, mensaje):
         num = self.formatear_telefono_ve(telefono)
         if not self.es_android:
@@ -131,10 +132,14 @@ class AccionesTelefono:
             return False, f"Error abriendo Mensajes SMS: {e}"
 
     def buscar_en_google(self, consulta, en_youtube=False):
-         q = urllib.parse.quote(consulta.strip())
-         s = chr(47)
-         base = f"https:{s}{s}" + "www." + f"youtube.com{s}results?search_query=" if en_youtube else f"https:{s}{s}" + "www." + f"google.com{s}search?q="
-         url = base + q
+        q = urllib.parse.quote(consulta.strip())
+        s = chr(47)
+        base = (
+            f"https:{s}{s}www.youtube.com{s}results?search_query="
+            if en_youtube
+            else f"https:{s}{s}www.google.com{s}search?q="
+        )
+        url = base + q
         if not self.es_android:
             return True, f"Buscando {consulta}."
         try:
