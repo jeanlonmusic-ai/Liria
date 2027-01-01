@@ -153,6 +153,7 @@ class MotorVozLiria:
         if not _ANDROID_OK:
             return
         try:
+            JClass = autoclass("java.lang.Class")
             OfflineTtsConfig = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsConfig")
             OfflineTtsModelConfig = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsModelConfig")
             OfflineTtsVitsModelConfig = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig")
@@ -163,26 +164,39 @@ class MotorVozLiria:
                 self.diagnostico = f"ONNX no hallado en {os.getcwd()}"
                 return
 
-            dir_espeak = espeak if os.path.isdir(espeak) else ""
-            try:
-                vits = OfflineTtsVitsModelConfig(str(modelo), "", str(tokens), str(dir_espeak), 1.0, 0.8, 0.667)
-            except Exception:
-                try:
-                    vits = OfflineTtsVitsModelConfig(str(modelo), "", str(tokens), str(dir_espeak))
-                except Exception as e1:
-                    firmas = [str([p.getName() for p in c.getParameterTypes()]) for c in OfflineTtsVitsModelConfig.getConstructors()]
-                    self.diagnostico = f"Vits firm: {firmas[0] if firmas else e1}"
-                    return
+            dir_espeak = str(espeak) if os.path.isdir(espeak) else ""
+            cls_vits = JClass.forName("com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig")
+            ctors = [c for c in cls_vits.getConstructors() if len(c.getParameterTypes()) in (4, 5, 7, 8)]
+            n_params = len(ctors[0].getParameterTypes()) if ctors else 7
 
-            try:
-                model_cfg = OfflineTtsModelConfig(vits, 2, False, "cpu")
-            except Exception:
+            if n_params == 4:
+                vits = OfflineTtsVitsModelConfig(str(modelo), "", str(tokens), dir_espeak)
+            elif n_params == 5:
+                vits = OfflineTtsVitsModelConfig(str(modelo), "", str(tokens), dir_espeak, "")
+            elif n_params == 8:
+                vits = OfflineTtsVitsModelConfig(str(modelo), "", str(tokens), dir_espeak, "", 0.667, 0.8, 1.0)
+            else:
+                vits = OfflineTtsVitsModelConfig(str(modelo), "", str(tokens), dir_espeak, 0.667, 0.8, 1.0)
+
+            cls_mod = JClass.forName("com.k2fsa.sherpa.onnx.OfflineTtsModelConfig")
+            ctors_m = [c for c in cls_mod.getConstructors() if len(c.getParameterTypes()) in (3, 4, 5)]
+            n_mod = len(ctors_m[0].getParameterTypes()) if ctors_m else 4
+            if n_mod == 3:
                 model_cfg = OfflineTtsModelConfig(vits, 2, False)
+            elif n_mod == 5:
+                model_cfg = OfflineTtsModelConfig(vits, 2, False, "cpu", None)
+            else:
+                model_cfg = OfflineTtsModelConfig(vits, 2, False, "cpu")
 
-            try:
-                tts_cfg = OfflineTtsConfig(model_cfg, "", 1, 0.0)
-            except Exception:
+            cls_cfg = JClass.forName("com.k2fsa.sherpa.onnx.OfflineTtsConfig")
+            ctors_c = [c for c in cls_cfg.getConstructors() if len(c.getParameterTypes()) in (1, 3, 4)]
+            n_cfg = len(ctors_c[0].getParameterTypes()) if ctors_c else 4
+            if n_cfg == 1:
                 tts_cfg = OfflineTtsConfig(model_cfg)
+            elif n_cfg == 3:
+                tts_cfg = OfflineTtsConfig(model_cfg, "", 1)
+            else:
+                tts_cfg = OfflineTtsConfig(model_cfg, "", 1, 0.0)
 
             try:
                 self.tts = OfflineTts(None, tts_cfg)
