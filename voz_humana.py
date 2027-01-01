@@ -75,7 +75,6 @@ if _ANDROID_OK:
         @java_method("(ILandroid/os/Bundle;)V")
         def onEvent(self, eventType, params):
             pass
-
 class MotorVozLiria:
     def __init__(self):
         self.tts = None
@@ -142,7 +141,7 @@ class MotorVozLiria:
             self.diagnostico = f"Sherpa-ONNX Activo ({self.sample_rate}Hz)"
         except Exception as e:
             self.tts = None
-            self.diagnostico = f"Sherpa fallo: {e}"
+            self.diagnostico = f"Sherpa fallo: {str(e)[:45]}"
 
     @run_on_ui_thread
     def _inicializar_tts_android(self):
@@ -152,9 +151,10 @@ class MotorVozLiria:
             Locale = autoclass("java.util.Locale")
             self.tts_android = TextToSpeech(PythonActivity.mActivity, None)
             self.tts_android.setLanguage(Locale("es", "MX"))
-            self.diagnostico += " | TTS Android listo"
+            self.diagnostico += " | TTS listo"
         except Exception as e:
-            self.diagnostico += f" | Sin TTS: {e}"
+            self.diagnostico += f" | Sin TTS: {str(e)[:35]}"
+
     def iniciar(self, cb_estado=None, cb_usuario_hablo=None, cb_nivel_voz=None):
         self._cb_estado = cb_estado
         self._cb_usuario = cb_usuario_hablo
@@ -219,7 +219,6 @@ class MotorVozLiria:
     def silenciar_todo(self):
         self.detener_audio()
         self.cerrar_oido()
-
     def _floats_a_pcm16(self, muestras):
         n = len(muestras)
         enteros = [max(-32768, min(32767, int(float(muestras[i]) * 32767.0))) for i in range(n)]
@@ -230,17 +229,16 @@ class MotorVozLiria:
         if self.tts_android is not None:
             try:
                 Locale = autoclass("java.util.Locale")
-                Bundle = autoclass("android.os.Bundle")
-                AudioManager = autoclass("android.media.AudioManager")
+                HashMap = autoclass("java.util.HashMap")
                 self.tts_android.setLanguage(Locale("es", "MX"))
                 self.tts_android.setPitch(float(self.tono))
                 self.tts_android.setSpeechRate(float(self.velocidad))
-                params = Bundle()
-                params.putInt("streamType", AudioManager.STREAM_MUSIC)
-                params.putFloat("volume", 1.0)
-                self.tts_android.speak(str(oracion), 1, params, "liria_tts")
+                params = HashMap()
+                params.put("streamType", "3")
+                self.tts_android.speak(str(oracion), 1, params)
+                self.diagnostico = "Hablando con Voz Android"
             except Exception as e:
-                self.diagnostico = f"Error TTS UI: {e}"
+                self.diagnostico = f"Err TTS: {str(e)[:60]}"
 
     def _hablar_fallback_android(self, oracion):
         self._speak_android_ui(oracion)
@@ -261,7 +259,7 @@ class MotorVozLiria:
                     else:
                         self._hablar_fallback_android(oracion)
                 except Exception as e:
-                    self.diagnostico = f"Sherpa err: {e}"
+                    self.diagnostico = f"Sherpa err: {str(e)[:50]}"
                     self._hablar_fallback_android(oracion)
             else:
                 self._hablar_fallback_android(oracion)
@@ -269,33 +267,17 @@ class MotorVozLiria:
     def _crear_audiotrack(self):
         AudioTrack = autoclass("android.media.AudioTrack")
         AudioFormat = autoclass("android.media.AudioFormat")
-        AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
-        AudioFormatBuilder = autoclass("android.media.AudioFormat$Builder")
-
-        attrs = (
-            AudioAttributesBuilder()
-            .setUsage(1)
-            .setContentType(2)
-            .build()
-        )
-        fmt = (
-            AudioFormatBuilder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(int(self.sample_rate))
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .build()
-        )
-        min_buf = AudioTrack.getMinBufferSize(
-            int(self.sample_rate),
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
+        AudioManager = autoclass("android.media.AudioManager")
+        canal = AudioFormat.CHANNEL_OUT_MONO
+        codif = AudioFormat.ENCODING_PCM_16BIT
+        min_buf = AudioTrack.getMinBufferSize(int(self.sample_rate), canal, codif)
         track = AudioTrack(
-            attrs,
-            fmt,
-            max(int(min_buf) * 2, 8192),
-            AudioTrack.MODE_STREAM,
-            0
+            AudioManager.STREAM_MUSIC,
+            int(self.sample_rate),
+            canal,
+            codif,
+            max(int(min_buf) * 2, 16384),
+            AudioTrack.MODE_STREAM
         )
         track.setVolume(1.0)
         return track
@@ -305,7 +287,7 @@ class MotorVozLiria:
         try:
             self.audio_track = self._crear_audiotrack()
         except Exception as e:
-            self.diagnostico = f"Error AudioTrack: {e}"
+            self.diagnostico = f"Err Track: {str(e)[:50]}"
             self.audio_track = None
 
         while True:
@@ -322,10 +304,14 @@ class MotorVozLiria:
                 if self._cb_nivel:
                     self._cb_nivel(8.5)
                 self.audio_track.play()
-                buf = ByteBuffer.wrap(pcm_bytes)
-                self.audio_track.write(buf, len(pcm_bytes), 0)
+                total = len(pcm_bytes)
+                buf = ByteBuffer.allocateDirect(total)
+                buf.put(bytearray(pcm_bytes))
+                buf.flip()
+                self.audio_track.write(buf, total, 0)
+                self.diagnostico = "Sherpa-ONNX HD Activo"
             except Exception as e:
-                self.diagnostico = f"AudioTrack fallback: {e}"
+                self.diagnostico = f"FB: {str(e)[:55]}"
                 self._hablar_fallback_android(oracion)
                 continue
             finally:
