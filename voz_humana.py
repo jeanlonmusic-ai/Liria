@@ -97,8 +97,8 @@ class MotorVozLiria:
         self._cb_usuario = None
         self._cb_nivel = None
         self._inicializar_sherpa()
-        self._inicializar_tts_android()
         if _ANDROID_OK:
+            self._inicializar_tts_android()
             self._iniciar_hilos_audio()
 
     def _buscar_modelo(self):
@@ -144,9 +144,8 @@ class MotorVozLiria:
             self.tts = None
             self.diagnostico = f"Sherpa fallo: {e}"
 
+    @run_on_ui_thread
     def _inicializar_tts_android(self):
-        if not _ANDROID_OK:
-            return
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
@@ -222,21 +221,30 @@ class MotorVozLiria:
         self.cerrar_oido()
 
     def _floats_a_pcm16(self, muestras):
-        lista = list(muestras)
-        enteros = [max(-32768, min(32767, int(m * 32767.0))) for m in lista]
-        return struct.pack(f"<{len(enteros)}h", *enteros)
+        n = len(muestras)
+        enteros = [max(-32768, min(32767, int(float(muestras[i]) * 32767.0))) for i in range(n)]
+        return struct.pack(f"<{n}h", *enteros)
 
-    def _hablar_fallback_android(self, oracion):
+    @run_on_ui_thread
+    def _speak_android_ui(self, oracion):
         if self.tts_android is not None:
             try:
                 Locale = autoclass("java.util.Locale")
+                Bundle = autoclass("android.os.Bundle")
+                AudioManager = autoclass("android.media.AudioManager")
                 self.tts_android.setLanguage(Locale("es", "MX"))
                 self.tts_android.setPitch(float(self.tono))
                 self.tts_android.setSpeechRate(float(self.velocidad))
-                self.tts_android.speak(oracion, 1, None, "liria_tts")
+                params = Bundle()
+                params.putInt("streamType", AudioManager.STREAM_MUSIC)
+                params.putFloat("volume", 1.0)
+                self.tts_android.speak(str(oracion), 1, params, "liria_tts")
             except Exception as e:
-                self.diagnostico = f"Error TTS: {e}"
-        threading.Timer(max(1.2, len(oracion) * 0.068), self._finalizar_habla).start()
+                self.diagnostico = f"Error TTS UI: {e}"
+
+    def _hablar_fallback_android(self, oracion):
+        self._speak_android_ui(oracion)
+        threading.Timer(max(1.3, len(oracion) * 0.07), self._finalizar_habla).start()
 
     def _hilo_sintesis(self):
         while True:
@@ -249,7 +257,7 @@ class MotorVozLiria:
                     muestras = audio_obj.getSamples()
                     if muestras and len(muestras) > 0 and not self._cancelar:
                         pcm_bytes = self._floats_a_pcm16(muestras)
-                        self._cola_audio.put(pcm_bytes)
+                        self._cola_audio.put((pcm_bytes, oracion))
                     else:
                         self._hablar_fallback_android(oracion)
                 except Exception as e:
@@ -261,22 +269,39 @@ class MotorVozLiria:
     def _crear_audiotrack(self):
         AudioTrack = autoclass("android.media.AudioTrack")
         AudioFormat = autoclass("android.media.AudioFormat")
-        AudioManager = autoclass("android.media.AudioManager")
-        canal = AudioFormat.CHANNEL_OUT_MONO
-        codif = AudioFormat.ENCODING_PCM_16BIT
-        min_buf = AudioTrack.getMinBufferSize(self.sample_rate, canal, codif)
+        AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
+        AudioFormatBuilder = autoclass("android.media.AudioFormat$Builder")
+
+        attrs = (
+            AudioAttributesBuilder()
+            .setUsage(1)
+            .setContentType(2)
+            .build()
+        )
+        fmt = (
+            AudioFormatBuilder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(int(self.sample_rate))
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+        )
+        min_buf = AudioTrack.getMinBufferSize(
+            int(self.sample_rate),
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
         track = AudioTrack(
-            AudioManager.STREAM_MUSIC,
-            self.sample_rate,
-            canal,
-            codif,
+            attrs,
+            fmt,
             max(int(min_buf) * 2, 8192),
-            AudioTrack.MODE_STREAM
+            AudioTrack.MODE_STREAM,
+            0
         )
         track.setVolume(1.0)
         return track
 
     def _hilo_reproduccion(self):
+        ByteBuffer = autoclass("java.nio.ByteBuffer")
         try:
             self.audio_track = self._crear_audiotrack()
         except Exception as e:
@@ -284,7 +309,7 @@ class MotorVozLiria:
             self.audio_track = None
 
         while True:
-            pcm_bytes = self._cola_audio.get()
+            pcm_bytes, oracion = self._cola_audio.get()
             if self._cancelar:
                 self._finalizar_habla()
                 continue
@@ -297,9 +322,12 @@ class MotorVozLiria:
                 if self._cb_nivel:
                     self._cb_nivel(8.5)
                 self.audio_track.play()
-                self.audio_track.write(pcm_bytes, 0, len(pcm_bytes))
+                buf = ByteBuffer.wrap(pcm_bytes)
+                self.audio_track.write(buf, len(pcm_bytes), 0)
             except Exception as e:
-                self.diagnostico = f"Error write: {e}"
+                self.diagnostico = f"AudioTrack fallback: {e}"
+                self._hablar_fallback_android(oracion)
+                continue
             finally:
                 if self._cola_audio.empty() and self._cola_oraciones.empty():
                     self._finalizar_habla()
