@@ -2,6 +2,38 @@
 # © 2026 Jean — Liria AI | Todos los derechos reservados.
 import urllib.parse
 
+PAQUETES_CONOCIDOS = {
+    "youtube": ["com.google.android.youtube", "com.google.android.apps.youtube.music"],
+    "you tube": ["com.google.android.youtube"],
+    "google": ["com.google.android.googlequicksearchbox", "com.android.chrome"],
+    "buscador": ["com.google.android.googlequicksearchbox"],
+    "chrome": ["com.android.chrome"],
+    "navegador": ["com.android.chrome"],
+    "whatsapp": ["com.whatsapp", "com.whatsapp.w4b"],
+    "wasap": ["com.whatsapp", "com.whatsapp.w4b"],
+    "instagram": ["com.instagram.android"],
+    "tiktok": ["com.zhiliaoapp.musically", "com.ss.android.ugc.trill"],
+    "tik tok": ["com.zhiliaoapp.musically", "com.ss.android.ugc.trill"],
+    "facebook": ["com.facebook.katana", "com.facebook.lite"],
+    "spotify": ["com.spotify.music"],
+    "gmail": ["com.google.android.gm"],
+    "correo": ["com.google.android.gm"],
+    "maps": ["com.google.android.apps.maps"],
+    "mapas": ["com.google.android.apps.maps"],
+    "play store": ["com.android.vending"],
+    "tienda": ["com.android.vending"],
+    "telegram": ["org.telegram.messenger"],
+    "calculadora": ["com.google.android.calculator", "com.android.calculator2"],
+    "camara": ["com.android.camera", "com.android.camera2", "com.sec.android.app.camera"],
+    "cámara": ["com.android.camera", "com.android.camera2", "com.sec.android.app.camera"],
+    "ajustes": ["com.android.settings"],
+    "configuracion": ["com.android.settings"],
+    "configuración": ["com.android.settings"],
+    "galeria": ["com.google.android.apps.photos", "com.miui.gallery", "com.sec.android.gallery3d"],
+    "galería": ["com.google.android.apps.photos", "com.miui.gallery", "com.sec.android.gallery3d"],
+    "fotos": ["com.google.android.apps.photos"],
+}
+
 class AccionesTelefono:
     def __init__(self):
         self.es_android = False
@@ -15,6 +47,7 @@ class AccionesTelefono:
             self.BatteryManager = autoclass("android.os.BatteryManager")
             self.IntentFilter = autoclass("android.content.IntentFilter")
             self.AlarmClock = autoclass("android.provider.AlarmClock")
+            self.Settings = autoclass("android.provider.Settings")
             self.es_android = True
         except Exception:
             self.es_android = False
@@ -121,16 +154,37 @@ class AccionesTelefono:
         try:
             act = self._actividad()
             pm = act.getPackageManager()
-            paquetes = pm.getInstalledApplications(0)
             objetivo = nombre_app.strip().lower()
-            for i in range(paquetes.size()):
-                app_info = paquetes.get(i)
-                etiqueta = str(pm.getApplicationLabel(app_info)).lower()
-                if objetivo in etiqueta:
-                    launch = pm.getLaunchIntentForPackage(app_info.packageName)
+
+            if objetivo in ("ajustes", "configuracion", "configuración"):
+                intent_cfg = self.Intent(self.Settings.ACTION_SETTINGS)
+                intent_cfg.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
+                act.startActivity(intent_cfg)
+                return True, "Abriendo Ajustes."
+
+            for clave, lista_pkgs in PAQUETES_CONOCIDOS.items():
+                if clave == objetivo or clave in objetivo:
+                    for pkg in lista_pkgs:
+                        launch = pm.getLaunchIntentForPackage(pkg)
+                        if launch is not None:
+                            launch.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            act.startActivity(launch)
+                            return True, f"Abriendo {clave.title()}."
+
+            intent_main = self.Intent(self.Intent.ACTION_MAIN, None)
+            intent_main.addCategory(self.Intent.CATEGORY_LAUNCHER)
+            actividades = pm.queryIntentActivities(intent_main, 0)
+            for i in range(actividades.size()):
+                res_info = actividades.get(i)
+                etiqueta = str(res_info.loadLabel(pm)).lower()
+                pkg_name = str(res_info.activityInfo.packageName)
+                if objetivo in etiqueta or objetivo in pkg_name.lower():
+                    launch = pm.getLaunchIntentForPackage(pkg_name)
                     if launch is not None:
+                        launch.addFlags(self.Intent.FLAG_ACTIVITY_NEW_TASK)
                         act.startActivity(launch)
                         return True, f"Abriendo {etiqueta.title()}."
+
             return False, f"No encontré la aplicación {nombre_app}."
         except Exception as e:
             return False, f"Error al abrir aplicación: {e}"
