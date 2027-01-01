@@ -3,6 +3,7 @@
 import re
 import ssl
 import json
+import time
 import random
 import urllib.request
 from datetime import datetime
@@ -11,6 +12,7 @@ from acciones_telefono import AccionesTelefono
 from companero_neon import CompaneroNeon
 from oido_ambiental import oido_ambiental
 
+
 class MenteHumana:
     def __init__(self, modo_creador=True):
         self.modo_creador = modo_creador
@@ -18,9 +20,40 @@ class MenteHumana:
         self.cerebro = CerebroHumano()
         self.acciones = AccionesTelefono()
         self.neon = CompaneroNeon(cerebro=self.cerebro, acciones=self.acciones)
+        self._ultimo_chequeo_proactivo = 0.0
+        self._ultimo_autoentrenamiento = 0.0
 
     def _saludo_trato(self):
         return self.nombre_usuario if self.modo_creador else "amigo"
+
+    def _detectar_emocion(self, norm):
+        if any(p in norm for p in ["cansado", "agotado", "sueño", "sueno", "fatigado", "agobiado"]):
+            return "cansado"
+        if any(p in norm for p in ["rapido", "rápido", "apurado", "urgente", "molesto", "falla", "error", "no sirve"]):
+            return "apurado"
+        if any(p in norm for p in ["genial", "excelente", "brutal", "feliz", "contento", "logre", "logré", "perfecto"]):
+            return "animado"
+        return "neutral"
+
+    def _iniciativa_proactiva(self):
+        ahora = time.time()
+        if (ahora - self._ultimo_chequeo_proactivo) < 300.0:
+            return ""
+        self._ultimo_chequeo_proactivo = ahora
+        tel = self.acciones.obtener_telemetria()
+        hora_actual = datetime.now().hour
+
+        if tel.get("cargando") and (hora_actual >= 22 or hora_actual <= 5):
+            if (ahora - self._ultimo_autoentrenamiento) > 3600.0:
+                self._ultimo_autoentrenamiento = ahora
+                self.cerebro.entrenar_nocturno()
+                return " (Aproveché que estás cargando de noche para consolidar mi memoria)."
+
+        if tel.get("nivel", 100) <= 18 and not tel.get("cargando"):
+            return f" Por cierto, tu batería va por {tel['nivel']}%, convendría conectarlo pronto."
+        if tel.get("temperatura", 0.0) >= 42.0:
+            return f" Ojo, noto el teléfono a {tel['temperatura']} grados, mejor dale un respiro."
+        return ""
 
     def _normalizar(self, texto):
         t = texto.lower().strip()
@@ -51,8 +84,9 @@ class MenteHumana:
             if resp_estado is not None:
                 return resp_estado
 
-        return self._enrutar_intencion(texto, norm)
-
+        respuesta = self._enrutar_intencion(texto, norm)
+        nota_proactiva = self._iniciativa_proactiva()
+        return respuesta + nota_proactiva
     def _manejar_estado_pendiente(self, texto, norm):
         estado = self.cerebro.estado_pendiente
         datos = self.cerebro.datos_pendientes
@@ -104,6 +138,7 @@ class MenteHumana:
             return "De acuerdo, no lo envié. Avísame si quieres redactar otro."
 
         return None
+
     def _enrutar_intencion(self, texto, norm):
         trato = self._saludo_trato()
 
@@ -112,6 +147,9 @@ class MenteHumana:
             if not consulta_neon:
                 consulta_neon = "preséntate"
             return self.neon.procesar_neon(consulta_neon, es_creador=self.modo_creador)
+
+        if any(p in norm for p in ["autoentrenamiento", "entrena tu memoria", "consolida memoria"]):
+            return self.cerebro.entrenar_nocturno()
 
         if any(p in norm for p in ["limpia memoria", "borra memoria", "limpia recuerdos", "borra recuerdos"]):
             self.cerebro.limpiar_memoria_charla()
@@ -135,7 +173,6 @@ class MenteHumana:
                 f"Reporte del sistema, {trato}: batería al {tel['nivel']}%, {estado_carga}, "
                 f"núcleo a {tel['temperatura']} grados.{alerta}"
             )
-
         if "volumen" in norm:
             nums = re.findall(r"\d{1,3}", norm)
             if nums:
@@ -147,6 +184,17 @@ class MenteHumana:
             if any(p in norm for p in ["baja", "bajo", "silencio", "minimo", "mínimo"]):
                 _, msg = self.acciones.ajustar_volumen_porcentaje(20)
                 return msg
+
+        if "alarma" in norm:
+            m = re.search(r"(\d{1,2})[:\s](\d{2})", norm)
+            if m:
+                hora, minuto = int(m.group(1)), int(m.group(2))
+                if "tarde" in norm or "noche" in norm or "pm" in norm:
+                    if hora < 12:
+                        hora += 12
+                _, msg = self.acciones.poner_alarma(hora % 24, minuto % 60)
+                return msg
+            return f"Dime a qué hora exacta quieres la alarma, {trato} (por ejemplo: 7:30)."
 
         if any(p in norm for p in ["guarda", "anota", "registra", "agrega"]) and any(p in norm for p in ["numero", "contacto", "telefono", "04"]):
             nums = re.findall(r"\+?\d[\d\s\-]{6,14}", texto)
@@ -220,11 +268,20 @@ class MenteHumana:
         return f"No pude conectar con el BCV en este momento, {trato}. Revisa tu conexión."
 
     def _conversacion_natural(self, texto, norm, trato):
+        emocion = self._detectar_emocion(norm)
+
         if any(p in norm for p in ["hola", "buenos dias", "buenas tardes", "buenas noches", "como estas", "cómo estás", "hey liria"]):
-            return f"¡Hola {trato}! Aquí estoy contigo, lista para ayudarte. ¿Qué hacemos?"
+            return f"¡Hola {trato}! Aquí estoy contigo, lista para ayudarte."
 
         recuerdo = self.cerebro.recordar_relevante(texto)
-        self.cerebro.guardar_recuerdo(texto, tipo="charla")
+        self.cerebro.guardar_recuerdo(texto, tipo="charla", emocion=emocion)
+
+        if emocion == "cansado":
+            return f"Tómalo con calma, {trato}. Si quieres descansa un poco y yo me encargo de lo que necesites."
+        if emocion == "apurado":
+            return f"Voy directo al grano, {trato}. Dime qué ejecutamos primero."
+        if emocion == "animado":
+            return f"¡Esa es la actitud, {trato}! Sigamos con ese impulso."
 
         if recuerdo:
             return f"Te entiendo, {trato}. Por cierto, {recuerdo}. ¿Seguimos con eso?"
@@ -243,5 +300,6 @@ class MenteHumana:
         self.modo_creador = es_creador
         self.nombre_usuario = nombre_creador if es_creador else "Usuario"
         return self.procesar(texto)
+
 
 mente_liria = MenteHumana()
