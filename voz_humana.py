@@ -93,7 +93,6 @@ if _ANDROID_OK:
         @java_method("(ILandroid/os/Bundle;)V")
         def onEvent(self, eventType, params):
             pass
-
 class MotorVozLiria:
     def __init__(self):
         self.tts = None
@@ -167,41 +166,81 @@ class MotorVozLiria:
 
             dir_espeak = str(espeak) if os.path.isdir(espeak) else ""
 
-            def _instanciar(nombre_cls, candidatos_args):
+            try:
+                VitsBuilder = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig$Builder")
+                ModBuilder = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsModelConfig$Builder")
+                TtsBuilder = autoclass("com.k2fsa.sherpa.onnx.OfflineTtsConfig$Builder")
+                OfflineTts = autoclass("com.k2fsa.sherpa.onnx.OfflineTts")
+
+                paso = "BuilderVits"
+                vb = VitsBuilder()
+                vb.setModel(str(modelo))
+                vb.setTokens(str(tokens))
+                vb.setDataDir(dir_espeak)
+                vits = vb.build()
+
+                paso = "BuilderMod"
+                mb = ModBuilder()
+                mb.setVits(vits)
+                mb.setNumThreads(2)
+                mb.setDebug(False)
+                model_cfg = mb.build()
+
+                paso = "BuilderTts"
+                tb = TtsBuilder()
+                tb.setModel(model_cfg)
+                tts_cfg = tb.build()
+
+                paso = "OfflineTtsBuilder"
+                try:
+                    self.tts = OfflineTts(None, tts_cfg)
+                except Exception:
+                    self.tts = OfflineTts(tts_cfg)
+
+                self.sample_rate = int(self.tts.getSampleRate())
+                self.diagnostico = f"Sherpa-ONNX HD Activo ({self.sample_rate}Hz)"
+                return
+            except Exception as e_b:
+                paso = f"NoBuilder:{str(e_b)[:25]}"
+
+            def _instanciar_decl(nombre_cls, candidatos_args):
                 cls = JClass.forName(nombre_cls)
+                ctors = cls.getDeclaredConstructors()
                 for args in candidatos_args:
-                    for c in cls.getConstructors():
+                    for c in ctors:
                         pts = c.getParameterTypes()
                         if len(pts) == len(args):
                             try:
+                                c.setAccessible(True)
                                 return c.newInstance(args)
                             except Exception:
                                 pass
-                firmas = [",".join([p.getSimpleName() for p in c.getParameterTypes()]) for c in cls.getConstructors()]
-                raise RuntimeError(f"{nombre_cls.split('.')[-1]}({firmas[0] if firmas else '?'})")
+                firmas = [",".join([p.getSimpleName() for p in c.getParameterTypes()]) for c in ctors]
+                metodos = [m.getName() for m in cls.getDeclaredMethods()][:5]
+                raise RuntimeError(f"C:{firmas} M:{metodos}")
 
-            paso = "Vits"
-            vits = _instanciar("com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig", [
+            paso = "DeclVits"
+            vits = _instanciar_decl("com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig", [
                 [str(modelo), "", str(tokens), dir_espeak, JFloat(0.667), JFloat(0.8), JFloat(1.0)],
                 [str(modelo), "", str(tokens), dir_espeak, "", JFloat(0.667), JFloat(0.8), JFloat(1.0)],
                 [str(modelo), "", str(tokens), dir_espeak],
             ])
 
-            paso = "ModelCfg"
-            model_cfg = _instanciar("com.k2fsa.sherpa.onnx.OfflineTtsModelConfig", [
+            paso = "DeclMod"
+            model_cfg = _instanciar_decl("com.k2fsa.sherpa.onnx.OfflineTtsModelConfig", [
                 [vits, JInt(2), JBool(False), "cpu"],
                 [vits, JInt(2), JBool(False)],
             ])
 
-            paso = "TtsCfg"
-            tts_cfg = _instanciar("com.k2fsa.sherpa.onnx.OfflineTtsConfig", [
+            paso = "DeclTts"
+            tts_cfg = _instanciar_decl("com.k2fsa.sherpa.onnx.OfflineTtsConfig", [
                 [model_cfg, "", JInt(1), JFloat(0.0)],
                 [model_cfg, "", JInt(1)],
                 [model_cfg],
             ])
 
-            paso = "OfflineTts"
-            self.tts = _instanciar("com.k2fsa.sherpa.onnx.OfflineTts", [
+            paso = "DeclOfflineTts"
+            self.tts = _instanciar_decl("com.k2fsa.sherpa.onnx.OfflineTts", [
                 [None, tts_cfg],
                 [tts_cfg],
             ])
@@ -210,7 +249,7 @@ class MotorVozLiria:
             self.diagnostico = f"Sherpa-ONNX HD Activo ({self.sample_rate}Hz)"
         except Exception as e:
             self.tts = None
-            self.diagnostico = f"[{paso}] {str(e)[:75]}"
+            self.diagnostico = f"[{paso}] {str(e)[:80]}"
 
     @run_on_ui_thread
     def _inicializar_tts_android(self):
@@ -222,7 +261,6 @@ class MotorVozLiria:
             self.tts_android.setLanguage(Locale("es", "MX"))
         except Exception as e:
             self.diagnostico += f" | Sin TTS: {str(e)[:35]}"
-
     def iniciar(self, cb_estado=None, cb_usuario_hablo=None, cb_nivel_voz=None):
         self._cb_estado = cb_estado
         self._cb_usuario = cb_usuario_hablo
@@ -332,7 +370,6 @@ class MotorVozLiria:
             if set_a and len(set_a & set_b) / float(len(set_a)) >= 0.45:
                 return True
         return False
-
     def _programar_oido(self, retraso=1.8):
         if self._timer_oido is not None:
             try:
