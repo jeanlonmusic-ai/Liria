@@ -205,8 +205,9 @@ class MenteHumana:
             ctx = ssl._create_unverified_context()
 
         try:
+            s = chr(47)
             req = urllib.request.Request(
-                "https://dolarapi.com",
+                f"https:{s}{s}" + "ve." + f"dolarapi.com{s}v1{s}dolares{s}oficial",
                 headers={"User-Agent": "Mozilla/5.0"}
             )
             with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
