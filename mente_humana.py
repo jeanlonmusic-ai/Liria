@@ -12,7 +12,6 @@ from acciones_telefono import AccionesTelefono
 from companero_neon import CompaneroNeon
 from oido_ambiental import oido_ambiental
 
-
 class MenteHumana:
     def __init__(self, modo_creador=True):
         self.modo_creador = modo_creador
@@ -87,8 +86,6 @@ class MenteHumana:
         respuesta = self._enrutar_intencion(texto, norm)
         nota_proactiva = self._iniciativa_proactiva()
         return respuesta + nota_proactiva
-
-
     def _manejar_estado_pendiente(self, texto, norm):
         estado = self.cerebro.estado_pendiente
         datos = self.cerebro.datos_pendientes
@@ -176,7 +173,6 @@ class MenteHumana:
                 f"núcleo a {tel['temperatura']} grados.{alerta}"
             )
 
-
         if "volumen" in norm:
             nums = re.findall(r"\d{1,3}", norm)
             if nums:
@@ -199,7 +195,6 @@ class MenteHumana:
                 _, msg = self.acciones.poner_alarma(hora % 24, minuto % 60)
                 return msg
             return f"Dime a qué hora exacta quieres la alarma, {trato} (por ejemplo: 7:30)."
-
         if any(p in norm for p in ["guarda", "anota", "registra", "agrega"]) and any(p in norm for p in ["numero", "contacto", "telefono", "04"]):
             nums = re.findall(r"\+?\d[\d\s\-]{6,14}", texto)
             if nums:
@@ -234,6 +229,37 @@ class MenteHumana:
                 _, msg = self.acciones.buscar_en_google(consulta, en_youtube=en_yt)
                 return msg
 
+        if any(p in norm for p in ["respaldo liria", "exporta boveda", "exporta bóveda", "guarda boveda", "sube a drive"]):
+            if not self.modo_creador:
+                return "La bóveda cifrada y Google Drive son funciones exclusivas del creador."
+            from boveda_liria import BovedaLiria
+            from google_nube import GoogleNubeJean
+            boveda = BovedaLiria(cerebro=self.cerebro)
+            nube = GoogleNubeJean(boveda=boveda)
+            if "drive" in norm or "nube" in norm:
+                return nube.subir_boveda_drive()
+            _, msg, _ = boveda.exportar_boveda()
+            return msg
+
+        if any(p in norm for p in ["restaura boveda", "restaura bóveda", "importa boveda"]):
+            if not self.modo_creador:
+                return "Función exclusiva del creador."
+            from boveda_liria import BovedaLiria
+            _, msg = BovedaLiria(cerebro=self.cerebro).importar_boveda()
+            return msg
+
+        if any(p in norm for p in ["mis correos", "revisa gmail", "lee correos"]):
+            if not self.modo_creador:
+                return "Acceso a Gmail bloqueado en modo cliente."
+            from google_nube import GoogleNubeJean
+            return GoogleNubeJean().leer_correos_recientes()
+
+        if any(p in norm for p in ["mi agenda", "mis eventos", "revisa calendario", "google calendar"]):
+            if not self.modo_creador:
+                return "Acceso a Calendar bloqueado en modo cliente."
+            from google_nube import GoogleNubeJean
+            return GoogleNubeJean().consultar_agenda_hoy()
+
         if any(p in norm for p in ["bcv", "dolar", "tasa", "precio del dolar"]):
             return self._consultar_bcv()
 
@@ -258,8 +284,9 @@ class MenteHumana:
 
         try:
             s = chr(47)
+            dom_ve = "ve." + "dolarapi" + ".com"
             req = urllib.request.Request(
-                f"https:{s}{s}" + "ve." + f"dolarapi.com{s}v1{s}dolares{s}oficial",
+                f"https:{s}{s}{dom_ve}{s}v1{s}dolares{s}oficial",
                 headers={"User-Agent": "Mozilla/5.0"}
             )
             with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
@@ -320,6 +347,5 @@ class MenteHumana:
         self.modo_creador = es_creador
         self.nombre_usuario = nombre_creador if es_creador else "Usuario"
         return self.procesar(texto)
-
 
 mente_liria = MenteHumana()
